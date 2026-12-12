@@ -257,7 +257,12 @@ def key_for(chat_id):
 
 
 def main():
-    today = datetime.now(ZoneInfo("Europe/Kyiv")).date()
+    now = datetime.now(ZoneInfo("Europe/Kyiv"))
+    if now.hour < 7:
+        # Тиха година: нічого не шлемо й не запам'ятовуємо, о 07:00 прийде свіжий графік.
+        print("Тиха година (00:00-07:00), нічого не надсилаю.")
+        return
+    today = now.date()
     try:
         with open(STATE, encoding="utf-8") as f:
             old = json.load(f)
