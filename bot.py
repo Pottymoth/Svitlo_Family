@@ -103,7 +103,7 @@ def draw(title, rows):
         return None
 
     back, card, white, grey = "#0f172a", "#1e293b", "#f8fafc", "#94a3b8"
-    light, dark, red = "#fbbf24", "#475569", "#fb7185"
+    light, dark, red = "#22c55e", "#475569", "#fb7185"
     heights = [270 + 108 * max(len(times), 1) for _, times in rows]
     width, height = 1080, 230 + sum(h + 30 for h in heights) + 70
     image = Image.new("RGB", (width * 2, height * 2), back)
@@ -116,7 +116,7 @@ def draw(title, rows):
         d.text((x * 2, y * 2), value, font=face, fill=fill, anchor=anchor)
 
     # шапка з блискавкою
-    d.ellipse((100, 120, 312, 332), fill=light)
+    d.ellipse((100, 120, 312, 332), fill="#fbbf24")
     bolt = [(112, 72), (80, 118), (101, 118), (90, 156), (128, 104), (106, 104), (120, 72)]
     d.polygon([(px * 2, py * 2) for px, py in bolt], fill=back)
     text(186, 88, "Графік світла", big, white)
