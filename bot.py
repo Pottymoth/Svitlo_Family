@@ -1,6 +1,7 @@
 """Пише в Telegram-групу, коли змінюється графік відключень Львівобленерго."""
 import hashlib
 import html
+import io
 import json
 import os
 import re
@@ -72,6 +73,97 @@ def wanted_groups(setting):
     return result
 
 
+def intervals(status):
+    return re.findall(r"з\s+(\d{1,2}:\d{2})\s+до\s+(\d{1,2}:\d{2})", status)
+
+
+def minutes(clock):
+    hours, mins = map(int, clock.split(":"))
+    return hours * 60 + mins
+
+
+def duration(total):
+    hours, mins = divmod(total, 60)
+    return " ".join(p for p in (f"{hours} год" if hours else "", f"{mins} хв" if mins else "") if p)
+
+
+def draw(title, rows):
+    """PNG-картка з графіком; None, якщо малювати нема чим (тоді піде лише текст)."""
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+
+        def font(size, bold=True):
+            name = "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
+            return ImageFont.truetype("/usr/share/fonts/truetype/dejavu/" + name, size * 2)
+
+        big, head, times_font, mid, small = font(60), font(36), font(54), font(30, False), font(24, False)
+    except (ImportError, OSError):
+        return None
+    if not rows:
+        return None
+
+    back, card, white, grey = "#0f172a", "#1e293b", "#f8fafc", "#94a3b8"
+    light, dark, red = "#fbbf24", "#475569", "#fb7185"
+    heights = [270 + 108 * max(len(times), 1) for _, times in rows]
+    width, height = 1080, 230 + sum(h + 30 for h in heights) + 70
+    image = Image.new("RGB", (width * 2, height * 2), back)
+    d = ImageDraw.Draw(image)
+
+    def box(x1, y1, x2, y2, radius, fill):
+        d.rounded_rectangle((x1 * 2, y1 * 2, x2 * 2, y2 * 2), radius * 2, fill=fill)
+
+    def text(x, y, value, face, fill, anchor="lm"):
+        d.text((x * 2, y * 2), value, font=face, fill=fill, anchor=anchor)
+
+    # шапка з блискавкою
+    d.ellipse((100, 120, 312, 332), fill=light)
+    bolt = [(112, 72), (80, 118), (101, 118), (90, 156), (128, 104), (106, 104), (120, 72)]
+    d.polygon([(px * 2, py * 2) for px, py in bolt], fill=back)
+    text(186, 88, "Графік світла", big, white)
+    text(188, 144, title, mid, grey)
+
+    top = 230
+    for (label, times), h in zip(rows, heights):
+        box(50, top, 1030, top + h, 36, card)
+        text(95, top + 62, label, head, white)
+        off = sum(minutes(end) - minutes(start) for start, end in times)
+        text(985, top + 62, f"без світла {duration(off)}" if off else "світло весь день",
+             mid, red if off else light, "rm")
+
+        y = top + 120
+        for start, end in times:
+            box(95, y, 985, y + 90, 24, "#334155")
+            box(95, y, 111, y + 90, 8, red)
+            text(145, y + 45, f"{start} – {end}", times_font, white)
+            text(950, y + 45, duration(minutes(end) - minutes(start)), mid, grey, "rm")
+            y += 108
+        if not times:
+            box(95, y, 985, y + 90, 24, "#334155")
+            text(540, y + 45, "Вимкнень не планують", head, light, "mm")
+            y += 108
+
+        # шкала доби: жовте світло, сіре вимкнення
+        y += 28
+        bar = Image.new("RGB", (890 * 2, 46 * 2), light)
+        paint = ImageDraw.Draw(bar)
+        for start, end in times:
+            paint.rectangle((minutes(start) * 1780 / 1440, 0, minutes(end) * 1780 / 1440, 92), fill=dark)
+        mask = Image.new("L", bar.size, 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, bar.width - 1, bar.height - 1), 46, fill=255)
+        image.paste(bar, (190, y * 2), mask)
+        for hour in range(0, 25, 6):
+            anchor = "lm" if hour == 0 else "rm" if hour == 24 else "mm"
+            text(95 + hour * 890 / 24, y + 76, f"{hour:02d}:00", small, grey, anchor)
+        top += h + 30
+
+    for x, colour, name in ((330, light, "є світло"), (600, dark, "нема світла")):
+        box(x, height - 62, x + 30, height - 32, 8, colour)
+        text(x + 45, height - 47, name, small, grey)
+    out = io.BytesIO()
+    image.resize((width, height), Image.LANCZOS).save(out, "PNG")
+    return out.getvalue()
+
+
 def build(found, old, wanted, today):
     messages, state = [], {}
     for day, (updated, groups) in sorted(found.items()):
@@ -82,19 +174,26 @@ def build(found, old, wanted, today):
         state[key] = chosen
         if old.get(key) == chosen:
             continue
-        when = "сьогодні" if day == today else day.strftime("%d.%m")
+        when = "Сьогодні" if day == today else "Завтра" if (day - today).days == 1 else f"{day:%d.%m}"
         title = "🔄 Графік змінився" if key in old else "💡 Графік"
-        lines = [f"{title} на {when} ({day:%d.%m.%Y})", ""]
+        lines = [title, f"{when}, {day:%d.%m}"]
+        rows = []
         for group, status in chosen.items():
-            name = wanted.get(group)
-            label = f"{name} (гр. {group})" if name else f"Група {group}"
-            mark = "✅" if "немає" not in status else "❌"
-            changed = " ⚠️" if key in old and old[key].get(group) != status else ""
-            lines.append(f"{mark} {label}: {status}{changed}")
-        if updated != datetime.min:
-            lines += ["", f"Станом на {updated:%H:%M %d.%m}"]
-        lines.append(SITE)
-        messages.append("\n".join(lines))
+            if key in old and old[key].get(group) == status and len(chosen) > 1:
+                continue
+            label = wanted.get(group) or f"Група {group}"
+            times = intervals(status)
+            lines.append("")
+            if times:
+                lines.append(f"❌ {label}: світла не буде")
+                lines += [f"      від {start} до {end}" for start, end in times]
+            elif "немає" not in status:
+                lines.append(f"✅ {label}: вимкнень не планують")
+            else:
+                lines.append(f"❗ {label}: {status}")
+                continue
+            rows.append((label, times))
+        messages.append(("\n".join(lines), (f"{when}, {day:%d.%m}", rows)))
     return messages, state
 
 
@@ -124,12 +223,25 @@ def only(state, wanted):
     return result
 
 
-def send(chat_id, text):
-    body = urllib.parse.urlencode({"chat_id": chat_id, "text": text}).encode()
-    url = f"https://api.telegram.org/bot{os.environ['BOT_TOKEN']}/sendMessage"
+def request_for(chat_id, text, picture):
+    base = f"https://api.telegram.org/bot{os.environ['BOT_TOKEN']}/"
+    if not picture:
+        return urllib.request.Request(base + "sendMessage", urllib.parse.urlencode({"chat_id": chat_id, "text": text}).encode())
+    edge = "svitlo-boundary-7f3a9c"
+    body = b"".join(
+        f'--{edge}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode()
+        for name, value in (("chat_id", chat_id), ("caption", text))
+    )
+    body += (f'--{edge}\r\nContent-Disposition: form-data; name="photo"; filename="svitlo.png"\r\n'
+             "Content-Type: image/png\r\n\r\n").encode() + picture + f"\r\n--{edge}--\r\n".encode()
+    return urllib.request.Request(base + "sendPhoto", body, {"Content-Type": f"multipart/form-data; boundary={edge}"})
+
+
+def send(chat_id, text, picture=None):
+    request = request_for(chat_id, text, picture)
     for attempt in range(1, 5):
         try:
-            urllib.request.urlopen(url, data=body, timeout=30).close()
+            urllib.request.urlopen(request, timeout=30).close()
             return
         except urllib.error.HTTPError:
             raise  # Telegram відмовив: повтор не допоможе
@@ -161,8 +273,8 @@ def main():
         previous = old.get(key, {})
         messages, new = build(found, only(previous, wanted), wanted, today)
         try:
-            for message in messages:
-                send(chat_id, message)
+            for text, (title, rows) in messages:
+                send(chat_id, text, draw(title, rows))
         except OSError as error:
             # Не запам'ятовуємо: цьому отримувачу спробуємо ще раз наступного разу.
             print(f"Отримувач {number} з {len(people)}: не вдалося надіслати: {error}")
