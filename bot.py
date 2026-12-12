@@ -1,8 +1,11 @@
 """Пише в Telegram-групу, коли змінюється графік відключень Львівобленерго."""
+import hashlib
 import html
 import json
 import os
 import re
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime
@@ -124,7 +127,21 @@ def only(state, wanted):
 def send(chat_id, text):
     body = urllib.parse.urlencode({"chat_id": chat_id, "text": text}).encode()
     url = f"https://api.telegram.org/bot{os.environ['BOT_TOKEN']}/sendMessage"
-    urllib.request.urlopen(url, data=body, timeout=30).close()
+    for attempt in range(1, 5):
+        try:
+            urllib.request.urlopen(url, data=body, timeout=30).close()
+            return
+        except urllib.error.HTTPError:
+            raise  # Telegram відмовив: повтор не допоможе
+        except OSError:
+            if attempt == 4:
+                raise
+            time.sleep(5 * attempt)
+
+
+def key_for(chat_id):
+    """Відбиток отримувача: репозиторій публічний, тому ID у state.json не пишемо."""
+    return hashlib.sha256(f"{os.getenv('BOT_TOKEN', '')}:{chat_id}".encode()).hexdigest()[:16]
 
 
 def main():
@@ -135,23 +152,26 @@ def main():
     except FileNotFoundError:
         old = {}
     found = schedules(fetch(), today)
-    state, failed = {}, []
-    for chat_id, wanted in recipients(os.environ).items():
-        messages, part = build(found, only(old, wanted), wanted, today)
+    people = recipients(os.environ)
+    if not people:
+        raise SystemExit("Немає отримувачів: перевірте секрет CHATS.")
+    state = {}
+    for number, (chat_id, wanted) in enumerate(people.items(), 1):
+        key = key_for(chat_id)
+        previous = old.get(key, {})
+        messages, new = build(found, only(previous, wanted), wanted, today)
         try:
             for message in messages:
                 send(chat_id, message)
         except OSError as error:
-            # Не запам'ятовуємо: спробуємо цьому отримувачу ще раз наступного разу.
-            failed.append(error)
-            part = only(old, wanted)
-        for day, groups in part.items():
-            state.setdefault(day, {}).update(groups)
-    if state:
-        with open(STATE, "w", encoding="utf-8") as f:
-            json.dump(state, f, ensure_ascii=False, indent=2)
-    if failed:
-        print("Не вдалося надіслати:", *failed)
+            # Не запам'ятовуємо: цьому отримувачу спробуємо ще раз наступного разу.
+            print(f"Отримувач {number} з {len(people)}: не вдалося надіслати: {error}")
+            new = previous
+        else:
+            print(f"Отримувач {number} з {len(people)}: надіслано {len(messages)}")
+        state[key] = new
+    with open(STATE, "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False, indent=2)
 
 
 if __name__ == "__main__":
