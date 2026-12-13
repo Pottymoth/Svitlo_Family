@@ -87,7 +87,7 @@ def duration(total):
     return " ".join(p for p in (f"{hours} год" if hours else "", f"{mins} хв" if mins else "") if p)
 
 
-def draw(title, rows):
+def draw(title, rows, stamp=""):
     """PNG-картка з графіком; None, якщо малювати нема чим (тоді піде лише текст)."""
     try:
         from PIL import Image, ImageDraw, ImageFont
@@ -119,8 +119,12 @@ def draw(title, rows):
     d.ellipse((100, 120, 312, 332), fill="#fbbf24")
     bolt = [(112, 72), (80, 118), (101, 118), (90, 156), (128, 104), (106, 104), (120, 72)]
     d.polygon([(px * 2, py * 2) for px, py in bolt], fill=back)
-    text(186, 88, "Графік світла", big, white)
-    text(188, 144, title, mid, grey)
+    word, _, date = title.partition(", ")
+    heading = f"на {word.lower()} {date}" if date else f"на {word}"
+    text(186, 88, "Графік світла", head, grey)
+    text(186, 148, heading, big, white)
+    if stamp:
+        text(1030, 88, f"станом на {stamp}", small, grey, "rm")
 
     top = 230
     for (label, times), h in zip(rows, heights):
@@ -174,10 +178,14 @@ def build(found, old, wanted, today):
         state[key] = chosen
         if old.get(key) == chosen:
             continue
-        when = "Сьогодні" if day == today else "Завтра" if (day - today).days == 1 else f"{day:%d.%m}"
-        title = "🔄 Графік змінився" if key in old else "💡 Графік"
-        lines = [title, f"{when}, {day:%d.%m}"]
-        rows = []
+        date = f"{day:%d.%m}"
+        when = "Сьогодні" if day == today else "Завтра" if (day - today).days == 1 else ""
+        heading = f"на {when.lower()}, {date}" if when else f"на {date}"
+        head = f"🔄 Графік {heading} змінився" if key in old else f"💡 Графік {heading}"
+        lines, unknown, rows = [head], [], []
+        stamp = ""
+        if updated != datetime.min:
+            stamp = f"{updated:%H:%M}" if updated.date() == today else f"{updated:%H:%M %d.%m}"
         for group, status in chosen.items():
             if key in old and old[key].get(group) == status and len(chosen) > 1:
                 continue
@@ -191,9 +199,14 @@ def build(found, old, wanted, today):
                 lines.append(f"✅ {label}: вимкнень не планують")
             else:
                 lines.append(f"❗ {label}: {status}")
+                unknown.append(lines[-1])  # на картинці цього немає, тож лишаємо в підписі
                 continue
             rows.append((label, times))
-        messages.append(("\n".join(lines), (f"{when}, {day:%d.%m}", rows)))
+        link = ["", "❓ Чому немає світла:", SITE]
+        caption = "\n".join([head, *unknown, *link])
+        full = "\n".join(lines + link)  # коли картинку намалювати не вдалося
+        title = f"{when}, {date}" if when else date
+        messages.append((caption, full, (title, rows, stamp)))
     return messages, state
 
 
@@ -278,8 +291,9 @@ def main():
         previous = old.get(key, {})
         messages, new = build(found, only(previous, wanted), wanted, today)
         try:
-            for text, (title, rows) in messages:
-                send(chat_id, text, draw(title, rows))
+            for caption, full, card in messages:
+                picture = draw(*card)
+                send(chat_id, caption if picture else full, picture)
         except OSError as error:
             # Не запам'ятовуємо: цьому отримувачу спробуємо ще раз наступного разу.
             print(f"Отримувач {number} з {len(people)}: не вдалося надіслати: {error}")
