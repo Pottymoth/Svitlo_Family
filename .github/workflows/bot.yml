@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+  actions: write
 concurrency: svitlo
 jobs:
   check:
@@ -24,3 +25,12 @@ jobs:
           git diff --cached --quiet && exit 0
           git -c user.name=bot -c user.email=bot@users.noreply.github.com commit -m state
           git push
+
+      # лишаємо 20 останніх запусків, старіші видаляємо
+      - run: |
+          gh run list --workflow bot.yml --status completed --limit 500 --json databaseId -q '.[20:][].databaseId' |
+            xargs -r -n1 gh run delete
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
