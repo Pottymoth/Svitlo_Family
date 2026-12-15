@@ -12,16 +12,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: pip install pillow
+      - run: pip install pillow cryptography
       - run: python3 bot.py
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
           GROUPS: ${{ vars.GROUPS }}
           CHATS: ${{ secrets.CHATS }}
+          ADMIN: ${{ secrets.ADMIN }}
       - run: |
-          [ -f state.json ] || exit 0
-          git add state.json
+          for f in state.json subs.dat; do
+            if [ -f "$f" ]; then git add "$f"; fi
+          done
           git diff --cached --quiet && exit 0
           git -c user.name=bot -c user.email=bot@users.noreply.github.com commit -m state
           git push
