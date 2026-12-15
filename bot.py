@@ -29,6 +29,7 @@ INFO = (
     "⏱ Я перевіряю повідомлення й графік кожні 10 хвилин, тож відповідь на запит і новий графік можуть прийти з затримкою до 10 хвилин.\n\n"
     "Змінити групу: /group, відписатися: /stop."
 )
+PRESS_ONCE = "⚠️ Натисни свою групу ОДИН раз і зачекай до 10 хвилин. Я відповім сам, повторно натискати не треба."
 DESCRIPTION = (
     "Графік відключень світла лише для Львова (Львівобленерго).\n\n"
     "Натисни «Розпочати» і зачекай: я відповідаю раз на 10 хвилин."
@@ -436,10 +437,10 @@ def on_button(cb, admin, data, now):
         name = person_name(cb["from"])
         if who in subs:
             subs[who] = {"g": value, "n": name}
-            quietly("sendMessage", chat_id=who, text=f"✅ Готово, тепер твоя група {value}. Графік надішлю найближчим часом.")
+            quietly("sendMessage", chat_id=who, text=f"✅ Готово, тепер твоя група {value}. Поточний графік надішлю наступним повідомленням.")
         elif who == admin:
             subs[who] = {"g": value, "n": name}
-            quietly("sendMessage", chat_id=who, text=f"✅ Додано: група {value}. Графік надішлю найближчим часом.")
+            quietly("sendMessage", chat_id=who, text=f"✅ Додано: група {value}. Поточний графік надішлю наступним повідомленням.")
         elif now - denied.get(who, 0) < WEEK:
             return
         elif who in pending:
@@ -463,7 +464,7 @@ def on_button(cb, admin, data, now):
             edit("Запит уже оброблено або місця немає.")
             return
         subs[value] = {"g": found["g"], "n": found["n"]}
-        quietly("sendMessage", chat_id=value, text=f"✅ Тебе додано! Графік групи {found['g']} надсилатиму сюди. Змінити групу чи відписатися можна в меню зліва від рядка вводу (або командами /group і /stop).\n\n💡 Щоб чат не засмічувався, увімкни автовидалення: назва чату → ⋯ → «Автовидалення» (наприклад, 1 день чи 1 тиждень).")
+        quietly("sendMessage", chat_id=value, text=f"✅ Тебе додано! Поточний графік надішлю наступним повідомленням, далі — на кожну зміну. Змінити групу чи відписатися можна в меню зліва від рядка вводу (або командами /group і /stop).\n\n💡 Щоб чат не засмічувався, увімкни автовидалення: назва чату → ⋯ → «Автовидалення» (наприклад, 1 день чи 1 тиждень).")
         edit(f"✅ Додано: {found['n']}, група {found['g']}")
     elif kind == "no":
         found = pending.pop(value, None)
@@ -517,8 +518,8 @@ def on_message(msg, admin, data, now, seen):
         quietly("sendMessage", chat_id=who, text="Запит уже надіслано, зачекай на підтвердження.")
     else:
         quietly("sendMessage", chat_id=who,
-                text=f"👋 Привіт!\n\n{INFO}\n\nОбери свою групу:",
-                reply_markup=groups_keyboard())
+                text=f"👋 Привіт!\n\n{INFO}\n\n<b>{PRESS_ONCE}</b>\n\n<b>Обери свою групу:</b>",
+                parse_mode="HTML", reply_markup=groups_keyboard())
 
 
 def manage(env, now=None):
