@@ -251,7 +251,7 @@ def describe(times, old_times):
     return "🔄", f"світла нема {plain(times)}" + suffix, [was], marks, None, delta
 
 
-def build(found, old, wanted, today):
+def build(found, old, wanted, today, tag=False):
     messages, state = [], {}
     for day, (updated, groups) in sorted(found.items()):
         chosen = {g: groups[g] for g in (wanted or sorted(groups)) if g in groups}
@@ -284,8 +284,8 @@ def build(found, old, wanted, today):
         if not entries and not notes:
             continue
         if len(entries) == 1 and not entries[0][1]:
-            _, _, icon, summary, extras, _ = entries[0]
-            lines = [f"{icon} {label_day}: {summary}", *extras]
+            lab, _, icon, summary, extras, _ = entries[0]
+            lines = [f"{icon} {lab + ' · ' if tag else ''}{label_day}: {summary}", *extras]
         else:
             lines = [f"{'🔄' if key in old else '💡'} {label_day}"]
             for label, _, _, summary, extras, _ in entries:
@@ -310,6 +310,19 @@ def glist(info):
 def gtext(info, plus=False):
     groups = glist(info)
     return ("групи " + (" + " if plus else ", ").join(groups)) if len(groups) > 1 else f"група {groups[0]}"
+
+
+def build_for(found, previous, wanted, today):
+    """Особистий отримувач із кількома групами: окреме повідомлення й картинка на кожну групу."""
+    if len(wanted) < 2 or any(wanted.values()):
+        return build(found, only(previous, wanted), wanted, today)
+    messages, state = [], {}
+    for group in wanted:
+        part, new = build(found, only(previous, {group}), {group: ""}, today, tag=True)
+        messages += part
+        for day, groups in new.items():
+            state.setdefault(day, {}).update(groups)
+    return messages, state
 
 
 def recipients(env, subs=None):
@@ -710,7 +723,7 @@ def main():
     for number, (chat_id, wanted) in enumerate(targets.items(), 1):
         key = key_for(chat_id)
         previous = old.get(key, {})
-        messages, new = build(found, only(previous, wanted), wanted, today)
+        messages, new = build_for(found, previous, wanted, today)
         try:
             for caption, card in messages:
                 shot = json.dumps(card, ensure_ascii=False)
