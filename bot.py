@@ -423,6 +423,23 @@ def person_name(user):
     return "".join(ch for ch in name if ch.isprintable())[:40] or "без імені"
 
 
+def render_list(subs):
+    """Один нумерований список підписників із кнопками видалення за номером."""
+    items = list(subs.items())[:MAX_SUBS]
+    if not items:
+        return "Підписників поки немає.", None
+    lines = [f"{i}. {info['n']}, група {info['g']}" for i, (_, info) in enumerate(items, 1)]
+    buttons = [{"text": f"✖ {i}", "callback_data": f"rm:{chat}"} for i, (chat, _) in enumerate(items, 1)]
+    rows = [buttons[i:i + 6] for i in range(0, len(buttons), 6)]
+    return f"👥 Підписники ({len(items)})\n\n" + "\n".join(lines), {"inline_keyboard": rows}
+
+
+def panel(data):
+    return (f"🛠 Панель адміна\n\nПідписників: {len(data['subs'])} · Запитів: {len(data['pending'])}",
+            {"inline_keyboard": [[{"text": "👥 Список", "callback_data": "ad:list"},
+                                  {"text": "📣 Усім", "callback_data": "ad:bc"}]]})
+
+
 def on_button(cb, admin, data, now):
     who = str(cb["from"]["id"])
     kind, _, value = (cb.get("data") or "").partition(":")
@@ -431,8 +448,9 @@ def on_button(cb, admin, data, now):
     quietly("answerCallbackQuery", callback_query_id=cb["id"])
     subs, pending, denied = data["subs"], data["pending"], data["denied"]
 
-    def edit(text):
-        quietly("editMessageText", chat_id=message["chat"]["id"], message_id=message["message_id"], text=text)
+    def edit(text, markup=None):
+        extra = {"reply_markup": markup} if markup else {}
+        quietly("editMessageText", chat_id=message["chat"]["id"], message_id=message["message_id"], text=text, **extra)
 
     if kind == "g" and value in GROUPS and private:
         name = person_name(cb["from"])
@@ -457,6 +475,26 @@ def on_button(cb, admin, data, now):
                                                        {"text": "❌ Ні", "callback_data": f"no:{who}"}]]})
         return
 
+    if who == admin and private and kind == "ad":
+        if value == "list":
+            text, markup = render_list(subs)
+            quietly("sendMessage", chat_id=admin, text=text, **({"reply_markup": markup} if markup else {}))
+        elif value == "bc":
+            data["await"] = "bc"
+            quietly("sendMessage", chat_id=admin, text="📣 Напиши текст, який надіслати всім підписникам (або «скасувати»).")
+        return
+    if who == admin and private and kind == "bc":
+        draft = data.pop("draft", None)
+        data["await"] = None
+        if value == "yes" and draft:
+            sent = 0
+            for chat_id in list(subs)[:MAX_SUBS]:
+                if quietly("sendMessage", chat_id=chat_id, text=draft):
+                    sent += 1
+            edit(f"✅ Надіслано: {sent} з {len(subs)}")
+        else:
+            edit("❌ Скасовано." if draft else "Вже оброблено.")
+        return
     if kind not in ("ok", "no", "rm") or who != admin or not value.isdigit():
         return  # керувати може лише адмін
     if kind == "ok":
@@ -478,7 +516,8 @@ def on_button(cb, admin, data, now):
         if found:
             quietly("sendMessage", chat_id=value, text="Тебе відписано. Щоб підписатися знову, натисни /start",
                     reply_markup={"remove_keyboard": True})
-        edit(f"🗑 Видалено: {found['n']}" if found else "Вже видалено.")
+        text, markup = render_list(subs)
+        edit((f"🗑 Видалено: {found['n']}\n\n" if found else "Вже видалено.\n\n") + text, markup)
 
 
 def on_message(msg, admin, data, now, seen):
@@ -486,9 +525,21 @@ def on_message(msg, admin, data, now, seen):
     if chat.get("type") != "private" or not sender.get("id"):
         return
     who = str(sender["id"])
-    if who in seen:
+    if who != (admin or "") and who in seen:
         return  # одна відповідь на людину за запуск, щоб не можна було засипати бота
     seen.add(who)
+    text_in = (msg.get("text") or "").strip()
+    if who == admin and data.get("await") == "bc":
+        data["await"] = None
+        if text_in and not text_in.startswith("/") and text_in.lower() != "скасувати":
+            data["draft"] = text_in[:1000]
+            quietly("sendMessage", chat_id=admin, text=f"Надіслати цей текст {len(data['subs'])} людям?\n\n«{data['draft']}»",
+                    reply_markup={"inline_keyboard": [[{"text": "✅ Надіслати", "callback_data": "bc:yes"},
+                                                       {"text": "❌ Скасувати", "callback_data": "bc:no"}]]})
+            return
+        if text_in.lower() == "скасувати":
+            quietly("sendMessage", chat_id=admin, text="❌ Скасовано.")
+            return
     words = (msg.get("text") or "").split()
     command = words[0].split("@")[0].lower() if words else ""
     said = (msg.get("text") or "").lower()
@@ -496,18 +547,22 @@ def on_message(msg, admin, data, now, seen):
         command = "/stop"
     elif who == admin and said.startswith("список"):
         command = "/list"
+    elif who == admin and said.startswith(("адмін", "панель")):
+        command = "/admin"
     subs, pending, denied = data["subs"], data["pending"], data["denied"]
     if command == "/stop":
-        subs.pop(who, None)
+        left = subs.pop(who, None)
         pending.pop(who, None)
+        if left and who != admin:
+            quietly("sendMessage", chat_id=admin, text=f"ℹ️ Користувач {left['n']} (група {left['g']}) відписався від бота.")
         quietly("sendMessage", chat_id=who, text="Відписано, більше нічого не надсилатиму. Щоб підписатися знову, натисни /start",
                 reply_markup={"remove_keyboard": True})
+    elif command == "/admin" and who == admin:
+        text, markup = panel(data)
+        quietly("sendMessage", chat_id=admin, text=text, reply_markup=markup)
     elif command == "/list" and who == admin:
-        if not subs:
-            quietly("sendMessage", chat_id=admin, text="Підписників поки немає.")
-        for chat_id, info in list(subs.items())[:MAX_SUBS]:
-            quietly("sendMessage", chat_id=admin, text=f"{info['n']}, група {info['g']}",
-                    reply_markup={"inline_keyboard": [[{"text": "🗑 Видалити", "callback_data": f"rm:{chat_id}"}]]})
+        text, markup = render_list(subs)
+        quietly("sendMessage", chat_id=admin, text=text, **({"reply_markup": markup} if markup else {}))
     elif who != admin and now - denied.get(who, 0) < WEEK:
         return
     elif command == "/help" or any(w in said for w in ("допомог", "як це працює")):
@@ -538,15 +593,15 @@ def manage(env, now=None):
     before = json.dumps(data, sort_keys=True)
     for table in ("pending", "denied"):
         data[table] = {k: v for k, v in data[table].items() if now - (v if table == "denied" else v.get("t", 0)) < WEEK}
-    if data.get("menu") != 7:
+    if data.get("menu") != 8:
         commands = [{"command": c, "description": d} for c, d in COMMANDS]
         for extra in ({}, {"language_code": "uk"}):
             quietly("setMyCommands", commands=commands, **extra)
             quietly("setMyDescription", description=DESCRIPTION, **extra)
             quietly("setMyShortDescription", short_description="Графік відключень світла у Львові", **extra)
-        quietly("setMyCommands", commands=commands + [{"command": "list", "description": "Список підписників"}],
+        quietly("setMyCommands", commands=commands + [{"command": "admin", "description": "Панель адміна"}, {"command": "list", "description": "Список підписників"}],
                 scope={"type": "chat", "chat_id": int(admin)})
-        data["menu"] = 7
+        data["menu"] = 8
     updates = call("getUpdates", allowed_updates=["message", "callback_query"], timeout=0).get("result", [])
     seen = set()
     for update in updates:
