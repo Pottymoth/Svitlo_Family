@@ -21,6 +21,7 @@ GROUPS = ["1.1", "1.2", "2.1", "2.2", "3.1", "3.2", "4.1", "4.2", "5.1", "5.2", 
 MAX_SUBS, MAX_PENDING, WEEK = 60, 20, 7 * 24 * 3600
 INFO = (
     "Я надсилаю графік відключень світла у Львові.\n\n"
+    "⚠️ Бот працює лише для Львова (за графіком Львівобленерго). Якщо ти з іншого міста, він тобі не підійде.\n\n"
     "Як це працює:\n"
     "• обираєш свою групу (її видно на сайті poweron.loe.lviv.ua);\n"
     "• адмін підтверджує запит, і я напишу тобі;\n"
@@ -30,7 +31,7 @@ INFO = (
     "Змінити групу: /group, відписатися: /stop."
 )
 DESCRIPTION = (
-    "Графік відключень світла у Львові.\n\n"
+    "Графік відключень світла лише для Львова (Львівобленерго).\n\n"
     "Обираєш свою групу, адмін підтверджує запит, і на кожну зміну графіка приходить картинка з годинами "
     "без світла (на сьогодні й на завтра). З 00:00 до 07:00 я не турбую.\n\n"
     "Натисни «Запустити» і зачекай: я відповідаю раз на 10 хвилин."
@@ -538,7 +539,7 @@ def manage(env, now=None):
     before = json.dumps(data, sort_keys=True)
     for table in ("pending", "denied"):
         data[table] = {k: v for k, v in data[table].items() if now - (v if table == "denied" else v.get("t", 0)) < WEEK}
-    if data.get("menu") != 3:
+    if data.get("menu") != 4:
         commands = [{"command": c, "description": d} for c, d in COMMANDS]
         for extra in ({}, {"language_code": "uk"}):
             quietly("setMyCommands", commands=commands, **extra)
@@ -546,7 +547,7 @@ def manage(env, now=None):
             quietly("setMyShortDescription", short_description="Графік відключень світла у Львові", **extra)
         quietly("setMyCommands", commands=commands + [{"command": "list", "description": "Список підписників"}],
                 scope={"type": "chat", "chat_id": int(admin)})
-        data["menu"] = 3
+        data["menu"] = 4
     updates = call("getUpdates", allowed_updates=["message", "callback_query"], timeout=0).get("result", [])
     seen = set()
     for update in updates:
