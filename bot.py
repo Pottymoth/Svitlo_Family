@@ -31,7 +31,7 @@ INFO = (
 )
 DESCRIPTION = (
     "Графік відключень світла лише для Львова (Львівобленерго).\n\n"
-    "Натисни «Запустити» і зачекай: я відповідаю раз на 10 хвилин."
+    "Натисни «Розпочати» і зачекай: я відповідаю раз на 10 хвилин."
 )
 COMMANDS = [("start", "Почати й обрати групу"), ("help", "Як це працює"), ("group", "Змінити групу"), ("stop", "Відписатися від сповіщень")]
 
@@ -536,7 +536,7 @@ def manage(env, now=None):
     before = json.dumps(data, sort_keys=True)
     for table in ("pending", "denied"):
         data[table] = {k: v for k, v in data[table].items() if now - (v if table == "denied" else v.get("t", 0)) < WEEK}
-    if data.get("menu") != 5:
+    if data.get("menu") != 6:
         commands = [{"command": c, "description": d} for c, d in COMMANDS]
         for extra in ({}, {"language_code": "uk"}):
             quietly("setMyCommands", commands=commands, **extra)
@@ -544,7 +544,7 @@ def manage(env, now=None):
             quietly("setMyShortDescription", short_description="Графік відключень світла у Львові", **extra)
         quietly("setMyCommands", commands=commands + [{"command": "list", "description": "Список підписників"}],
                 scope={"type": "chat", "chat_id": int(admin)})
-        data["menu"] = 5
+        data["menu"] = 6
     updates = call("getUpdates", allowed_updates=["message", "callback_query"], timeout=0).get("result", [])
     seen = set()
     for update in updates:
