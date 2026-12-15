@@ -26,13 +26,14 @@ INFO = (
     "• адмін підтверджує запит, і я напишу тобі;\n"
     "• потім на кожну зміну графіка приходить картинка з годинами, коли світла не буде, на сьогодні й на завтра;\n"
     "• з 00:00 до 07:00 я не турбую.\n\n"
-    "⏱ Я перевіряю повідомлення й графік кожні 10 хвилин, тож відповідь на запит і новий графік можуть прийти з затримкою до 10 хвилин.\n\n"
+    "⏱ Відповідь на запит приходить за 2–3 хвилини, а графік я перевіряю кожні 10 хвилин, тож новий графік може прийти з затримкою до 10 хвилин.\n\n"
     "Змінити групу: /group, відписатися: /stop."
 )
-PRESS_ONCE = "⚠️ Натисни свою групу ОДИН раз і зачекай до 10 хвилин. Я відповім сам, повторно натискати не треба."
+FULL_KEY, FULL_EVERY = "_full", 9 * 60  # повна перевірка графіка раз на ~10 хв
+PRESS_ONCE = "⚠️ Натисни свою групу ОДИН раз і зачекай до 3 хвилин. Я відповім сам, повторно натискати не треба."
 DESCRIPTION = (
     "Графік відключень світла лише для Львова (Львівобленерго).\n\n"
-    "Натисни «Розпочати» і зачекай: я відповідаю раз на 10 хвилин."
+    "Натисни «Розпочати» і зачекай: я відповідаю за 2–3 хвилини."
 )
 COMMANDS = [("start", "Почати й обрати групу"), ("help", "Як це працює"), ("group", "Змінити групу"), ("stop", "Відписатися від сповіщень")]
 
@@ -450,7 +451,7 @@ def on_button(cb, admin, data, now):
             quietly("sendMessage", chat_id=who, text="Зараз прийняти запит не можу, спробуй пізніше.")
         else:
             pending[who] = {"g": value, "n": name, "t": now}
-            quietly("sendMessage", chat_id=who, text="Запит надіслано. Коли його підтвердять, я напишу сюди (це може тривати до 10 хвилин).")
+            quietly("sendMessage", chat_id=who, text="Запит надіслано. Коли його підтвердять, я напишу сюди (це може тривати до 3 хвилин).")
             quietly("sendMessage", chat_id=admin, text=f"Новий запит: {name}, група {value}. Додати?",
                     reply_markup={"inline_keyboard": [[{"text": "✅ Так", "callback_data": f"ok:{who}"},
                                                        {"text": "❌ Ні", "callback_data": f"no:{who}"}]]})
@@ -537,7 +538,7 @@ def manage(env, now=None):
     before = json.dumps(data, sort_keys=True)
     for table in ("pending", "denied"):
         data[table] = {k: v for k, v in data[table].items() if now - (v if table == "denied" else v.get("t", 0)) < WEEK}
-    if data.get("menu") != 6:
+    if data.get("menu") != 7:
         commands = [{"command": c, "description": d} for c, d in COMMANDS]
         for extra in ({}, {"language_code": "uk"}):
             quietly("setMyCommands", commands=commands, **extra)
@@ -545,7 +546,7 @@ def manage(env, now=None):
             quietly("setMyShortDescription", short_description="Графік відключень світла у Львові", **extra)
         quietly("setMyCommands", commands=commands + [{"command": "list", "description": "Список підписників"}],
                 scope={"type": "chat", "chat_id": int(admin)})
-        data["menu"] = 6
+        data["menu"] = 7
     updates = call("getUpdates", allowed_updates=["message", "callback_query"], timeout=0).get("result", [])
     seen = set()
     for update in updates:
@@ -564,6 +565,12 @@ def key_for(chat_id):
     return hashlib.sha256(f"{os.getenv('BOT_TOKEN', '')}:{chat_id}".encode()).hexdigest()[:16]
 
 
+def known_already(previous, wanted):
+    """Чи отримувач уже має збережений стан для всіх своїх груп (тоді його не чіпаємо в швидкому запуску)."""
+    seen = {g for groups in previous.values() for g in groups}
+    return bool(seen) and (not wanted or set(wanted) <= seen)
+
+
 def main():
     now = datetime.now(ZoneInfo("Europe/Kyiv"))
     if now.hour < 7:
@@ -580,12 +587,25 @@ def main():
             old = json.load(f)
     except FileNotFoundError:
         old = {}
-    found = schedules(fetch(), today)
     people = recipients(os.environ, (load_subs() or {}).get("subs"))
     if not people:
         raise SystemExit("Немає отримувачів: перевірте секрет CHATS.")
-    state, pictures = {}, {}
-    for number, (chat_id, wanted) in enumerate(people.items(), 1):
+    try:
+        last_full = datetime.fromisoformat(old.get(FULL_KEY, ""))
+    except (TypeError, ValueError):
+        last_full = None
+    full = last_full is None or (now - last_full).total_seconds() >= FULL_EVERY
+    if full:
+        targets = people
+    else:
+        # Швидкий запуск (раз на 2 хв): лише нові люди чи нова група, графік для решти чекає повної перевірки.
+        targets = {c: w for c, w in people.items() if not known_already(old.get(key_for(c), {}), w)}
+        if not targets:
+            print("Швидкий запуск: нових людей немає.")
+            return
+    found = schedules(fetch(), today)
+    state, pictures = ({k: v for k, v in old.items()} if not full else {}), {}
+    for number, (chat_id, wanted) in enumerate(targets.items(), 1):
         key = key_for(chat_id)
         previous = old.get(key, {})
         messages, new = build(found, only(previous, wanted), wanted, today)
@@ -597,11 +617,15 @@ def main():
                 send(chat_id, caption, pictures[shot])
         except OSError as error:
             # Не запам'ятовуємо: цьому отримувачу спробуємо ще раз наступного разу.
-            print(f"Отримувач {number} з {len(people)}: не вдалося надіслати: {error}")
+            print(f"Отримувач {number} з {len(targets)}: не вдалося надіслати: {error}")
             new = previous
         else:
-            print(f"Отримувач {number} з {len(people)}: надіслано {len(messages)}")
+            print(f"Отримувач {number} з {len(targets)}: надіслано {len(messages)}")
         state[key] = new
+    if full:
+        state[FULL_KEY] = now.isoformat()
+    else:
+        state[FULL_KEY] = old.get(FULL_KEY, "")
     with open(STATE, "w", encoding="utf-8") as f:
         json.dump(state, f, ensure_ascii=False, indent=2)
 
