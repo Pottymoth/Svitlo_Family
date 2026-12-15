@@ -25,9 +25,9 @@ INFO = (
     "• обираєш свою групу (її видно на сайті poweron.loe.lviv.ua);\n"
     "• адмін підтверджує запит, і я напишу тобі;\n"
     "• потім на кожну зміну графіка приходить картинка з годинами, коли світла не буде, на сьогодні й на завтра;\n"
-    "• з 00:00 до 07:00 я не турбую.\n\n"
+    "• з 00:00 до 07:00 я не відповідаю й нічого не надсилаю, відповім зранку.\n\n"
     "⏱ Відповідь на запит приходить за 2–3 хвилини, а графік я перевіряю кожні 10 хвилин, тож новий графік може прийти з затримкою до 10 хвилин.\n\n"
-    "Змінити групу: /group, відписатися: /stop."
+    "Змінити або додати другу групу: /group, відписатися: /stop."
 )
 FULL_KEY, FULL_EVERY = "_full", 9 * 60  # повна перевірка графіка раз на ~10 хв
 PRESS_ONCE = "⚠️ Натисни свою групу ОДИН раз і зачекай до 3 хвилин. Я відповім сам, повторно натискати не треба."
@@ -35,7 +35,7 @@ DESCRIPTION = (
     "Графік відключень світла лише для Львова (Львівобленерго).\n\n"
     "Натисни «Розпочати» і зачекай: я відповідаю за 2–3 хвилини."
 )
-COMMANDS = [("start", "Почати й обрати групу"), ("help", "Як це працює"), ("group", "Змінити групу"), ("stop", "Відписатися від сповіщень")]
+COMMANDS = [("start", "Почати й обрати групу"), ("help", "Як це працює"), ("group", "Змінити або додати групу"), ("stop", "Відписатися від сповіщень")]
 
 
 def fetch():
@@ -527,7 +527,7 @@ def on_button(cb, admin, data, now):
             quietly("sendMessage", chat_id=who, text="Зараз прийняти запит не можу, спробуй пізніше.")
         else:
             pending[who] = {"g": value, "n": name, "t": now}
-            quietly("sendMessage", chat_id=who, text="Запит надіслано. Коли його підтвердять, я напишу сюди (це може тривати до 3 хвилин).")
+            quietly("sendMessage", chat_id=who, text="Запит надіслано адміну. Коли він підтвердить, я напишу сюди (це може тривати до 3 хвилин).")
             quietly("sendMessage", chat_id=admin, text=f"Новий запит: {name}, група {value}. Додати?",
                     reply_markup={"inline_keyboard": [[{"text": "✅ Так", "callback_data": f"ok:{who}"},
                                                        {"text": "❌ Ні", "callback_data": f"no:{who}"}]]})
@@ -567,7 +567,7 @@ def on_button(cb, admin, data, now):
         found = pending.pop(value, None)
         if found:
             denied[value] = now
-            quietly("sendMessage", chat_id=value, text="На жаль, доступ не підтверджено.")
+            quietly("sendMessage", chat_id=value, text="Адмін не підтвердив запит. Спробувати знову можна через 7 днів.")
         edit(f"❌ Відхилено: {found['n']}" if found else "Запит уже оброблено.")
     else:
         found = subs.pop(value, None)
@@ -591,7 +591,7 @@ def on_message(msg, admin, data, now, seen):
         data["await"] = None
         if text_in and not text_in.startswith("/") and text_in.lower() != "скасувати":
             data["draft"] = text_in[:1000]
-            quietly("sendMessage", chat_id=admin, text=f"Надіслати цей текст {len(data['subs'])} людям?\n\n«{data['draft']}»",
+            quietly("sendMessage", chat_id=admin, text=f"Надіслати цей текст підписникам ({len(data['subs'])})?\n\n«{data['draft']}»",
                     reply_markup={"inline_keyboard": [[{"text": "✅ Надіслати", "callback_data": "bc:yes"},
                                                        {"text": "❌ Скасувати", "callback_data": "bc:no"}]]})
             return
@@ -654,7 +654,7 @@ def manage(env, now=None):
     data["sel"] = {k: v for k, v in data.get("sel", {}).items() if k in data["subs"]}
     for table in ("pending", "denied"):
         data[table] = {k: v for k, v in data[table].items() if now - (v if table == "denied" else v.get("t", 0)) < WEEK}
-    if data.get("menu") != 8:
+    if data.get("menu") != 9:
         commands = [{"command": c, "description": d} for c, d in COMMANDS]
         for extra in ({}, {"language_code": "uk"}):
             quietly("setMyCommands", commands=commands, **extra)
@@ -662,7 +662,7 @@ def manage(env, now=None):
             quietly("setMyShortDescription", short_description="Графік відключень світла у Львові", **extra)
         quietly("setMyCommands", commands=commands + [{"command": "admin", "description": "Панель адміна"}, {"command": "list", "description": "Список підписників"}],
                 scope={"type": "chat", "chat_id": int(admin)})
-        data["menu"] = 8
+        data["menu"] = 9
     updates = call("getUpdates", allowed_updates=["message", "callback_query"], timeout=0).get("result", [])
     seen = set()
     for update in updates:
