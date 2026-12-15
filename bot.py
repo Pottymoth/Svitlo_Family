@@ -301,11 +301,23 @@ def build(found, old, wanted, today):
     return messages, state
 
 
+def glist(info):
+    """Групи підписника: стара форма (рядок) або список із двох."""
+    g = info.get("g")
+    return [g] if isinstance(g, str) else [x for x in (g or []) if x in GROUPS][:2]
+
+
+def gtext(info, plus=False):
+    groups = glist(info)
+    return ("групи " + (" + " if plus else ", ").join(groups)) if len(groups) > 1 else f"група {groups[0]}"
+
+
 def recipients(env, subs=None):
     """{chat_id: {група: ім'я}}. Спільний чат: CHAT_ID + GROUPS; особисті: CHATS='3.2=111, 4.1=222'; плюс підписники."""
     result = {}
     for chat, info in (subs or {}).items():
-        result.setdefault(chat, {})[info["g"]] = ""
+        for g in glist(info):
+            result.setdefault(chat, {})[g] = ""
     if env.get("CHAT_ID"):
         result[env["CHAT_ID"].strip()] = wanted_groups(env.get("GROUPS", ""))
     for group, chat in wanted_pairs(env.get("CHATS", "")):
@@ -418,6 +430,16 @@ def groups_keyboard():
     return {"inline_keyboard": [[{"text": g, "callback_data": f"g:{g}"} for g in row] for row in rows]}
 
 
+def pick_keyboard(chosen):
+    rows = [GROUPS[i:i + 4] for i in range(0, len(GROUPS), 4)]
+    keys = [[{"text": ("✅ " + g) if g in chosen else g, "callback_data": f"t:{g}"} for g in row] for row in rows]
+    return {"inline_keyboard": keys + [[{"text": "Готово", "callback_data": "d:ok"}]]}
+
+
+def pick_text(chosen, note=""):
+    return f"Твої групи: {', '.join(chosen)}. Можна до 2. Натисни групу, щоб додати або прибрати:" + (f"\n{note}" if note else "")
+
+
 def person_name(user):
     name = " ".join(p for p in (user.get("first_name"), user.get("last_name")) if p)
     return "".join(ch for ch in name if ch.isprintable())[:40] or "без імені"
@@ -428,7 +450,7 @@ def render_list(subs):
     items = list(subs.items())[:MAX_SUBS]
     if not items:
         return "Підписників поки немає.", None
-    lines = [f"{i}. {info['n']}, група {info['g']}" for i, (_, info) in enumerate(items, 1)]
+    lines = [f"{i}. {info['n']}, {gtext(info, True)}" for i, (_, info) in enumerate(items, 1)]
     buttons = [{"text": f"✖ {i}", "callback_data": f"rm:{chat}"} for i, (chat, _) in enumerate(items, 1)]
     rows = [buttons[i:i + 6] for i in range(0, len(buttons), 6)]
     return f"👥 Підписники ({len(items)})\n\n" + "\n".join(lines), {"inline_keyboard": rows}
@@ -451,6 +473,28 @@ def on_button(cb, admin, data, now):
     def edit(text, markup=None):
         extra = {"reply_markup": markup} if markup else {}
         quietly("editMessageText", chat_id=message["chat"]["id"], message_id=message["message_id"], text=text, **extra)
+
+    if kind in ("t", "d") and private and who in subs:
+        sel = data.setdefault("sel", {})
+        cur = [g for g in (sel.get(who) or glist(subs[who])) if g in GROUPS][:2]
+        if kind == "t" and value in GROUPS:
+            note = ""
+            if value in cur:
+                if len(cur) > 1:
+                    cur.remove(value)
+                else:
+                    note = "⚠️ Потрібна хоча б одна група."
+            elif len(cur) < 2:
+                cur.append(value)
+            else:
+                note = "⚠️ Максимум 2 групи. Спершу прибери одну."
+            sel[who] = cur
+            edit(pick_text(cur, note), pick_keyboard(cur))
+        elif kind == "d" and cur:
+            sel.pop(who, None)
+            subs[who]["g"] = cur[0] if len(cur) == 1 else cur
+            edit(f"✔ Збережено: {gtext(subs[who])}. Графік надішлю наступним повідомленням.")
+        return
 
     if kind == "g" and value in GROUPS and private:
         name = person_name(cb["from"])
@@ -503,7 +547,7 @@ def on_button(cb, admin, data, now):
             edit("Запит уже оброблено або місця немає.")
             return
         subs[value] = {"g": found["g"], "n": found["n"]}
-        quietly("sendMessage", chat_id=value, text=f"✅ Тебе додано! Поточний графік надішлю наступним повідомленням, далі — на кожну зміну. Змінити групу чи відписатися можна в меню зліва від рядка вводу (або командами /group і /stop).\n\n💡 Щоб чат не засмічувався, увімкни автовидалення: назва чату → ⋯ → «Автовидалення» (наприклад, 1 день чи 1 тиждень).")
+        quietly("sendMessage", chat_id=value, text=f"✅ Тебе додано! Поточний графік надішлю наступним повідомленням, далі — на кожну зміну. Змінити групу чи відписатися можна в меню зліва від рядка вводу (або командами /group і /stop).\n\nЯкщо є ще одна адреса, додай другу групу: меню → «Змінити групу» (або /group).\n\n💡 Щоб чат не засмічувався, увімкни автовидалення: назва чату → ⋯ → «Автовидалення» (наприклад, 1 день чи 1 тиждень).")
         edit(f"✅ Додано: {found['n']}, група {found['g']}")
     elif kind == "no":
         found = pending.pop(value, None)
@@ -552,9 +596,10 @@ def on_message(msg, admin, data, now, seen):
     subs, pending, denied = data["subs"], data["pending"], data["denied"]
     if command == "/stop":
         left = subs.pop(who, None)
+        data.setdefault("sel", {}).pop(who, None)
         pending.pop(who, None)
         if left and who != admin:
-            quietly("sendMessage", chat_id=admin, text=f"ℹ️ Користувач {left['n']} (група {left['g']}) відписався від бота.")
+            quietly("sendMessage", chat_id=admin, text=f"ℹ️ Користувач {left['n']} ({gtext(left)}) відписався від бота.")
         quietly("sendMessage", chat_id=who, text="Відписано, більше нічого не надсилатиму. Щоб підписатися знову, натисни /start",
                 reply_markup={"remove_keyboard": True})
     elif command == "/admin" and who == admin:
@@ -568,8 +613,9 @@ def on_message(msg, admin, data, now, seen):
     elif command == "/help" or any(w in said for w in ("допомог", "як це працює")):
         quietly("sendMessage", chat_id=who, text=INFO)
     elif who in subs:
-        quietly("sendMessage", chat_id=who, text=f"Ти підписаний на групу {subs[who]['g']}. Щоб змінити, обери нову:",
-                reply_markup=groups_keyboard())
+        current = glist(subs[who])
+        data.setdefault("sel", {}).pop(who, None)
+        quietly("sendMessage", chat_id=who, text=pick_text(current), reply_markup=pick_keyboard(current))
     elif who in pending:
         quietly("sendMessage", chat_id=who, text="Запит уже надіслано, зачекай на підтвердження.")
     else:
@@ -591,6 +637,7 @@ def manage(env, now=None):
         return
     now = int(now if now is not None else time.time())
     before = json.dumps(data, sort_keys=True)
+    data["sel"] = {k: v for k, v in data.get("sel", {}).items() if k in data["subs"]}
     for table in ("pending", "denied"):
         data[table] = {k: v for k, v in data[table].items() if now - (v if table == "denied" else v.get("t", 0)) < WEEK}
     if data.get("menu") != 8:
