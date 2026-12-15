@@ -450,7 +450,8 @@ def pick_keyboard(chosen):
 
 
 def pick_text(chosen, note=""):
-    return f"Твої групи: {', '.join(chosen)}. Можна до 2. Натисни групу, щоб додати або прибрати:" + (f"\n{note}" if note else "")
+    return (f"Твої групи: {', '.join(chosen)}. Можна до 2.\n\n• Щоб додати групу, натисни її.\n• Щоб прибрати, натисни групу з ✅.\n• Потім натисни «Готово»."
+            + (f"\n\n{note}" if note else ""))
 
 
 def person_name(user):
