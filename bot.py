@@ -471,9 +471,11 @@ def render_list(subs):
 
 
 def panel(data):
-    return (f"🛠 Панель адміна\n\nПідписників: {len(data['subs'])} · Запитів: {len(data['pending'])}",
-            {"inline_keyboard": [[{"text": "👥 Список", "callback_data": "ad:list"},
-                                  {"text": "📣 Усім", "callback_data": "ad:bc"}]]})
+    keys = [[{"text": "👥 Список", "callback_data": "ad:list"}, {"text": "📣 Усім", "callback_data": "ad:bc"}]]
+    if data["denied"]:
+        keys.append([{"text": f"🔓 Розблокувати відхилених ({len(data['denied'])})", "callback_data": "ad:unb"}])
+    return (f"🛠 Панель адміна\n\nПідписників: {len(data['subs'])} · Запитів: {len(data['pending'])} · Відхилених: {len(data['denied'])}",
+            {"inline_keyboard": keys})
 
 
 def on_button(cb, admin, data, now):
@@ -537,6 +539,10 @@ def on_button(cb, admin, data, now):
         if value == "list":
             text, markup = render_list(subs)
             quietly("sendMessage", chat_id=admin, text=text, **({"reply_markup": markup} if markup else {}))
+        elif value == "unb":
+            count = len(denied)
+            denied.clear()
+            quietly("sendMessage", chat_id=admin, text=f"🔓 Розблоковано: {count}. Вони можуть знову обрати групу, а ти підтвердиш запит." if count else "Відхилених немає.")
         elif value == "bc":
             data["await"] = "bc"
             quietly("sendMessage", chat_id=admin, text="📣 Напиши текст, який надіслати всім підписникам (або «скасувати»).")
