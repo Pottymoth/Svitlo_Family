@@ -24,24 +24,33 @@ INFO = (
     "Як це працює:\n"
     "• обираєш свою групу (її видно на сайті poweron.loe.lviv.ua);\n"
     "• адмін підтверджує запит, і я напишу тобі;\n"
-    "• потім на кожну зміну графіка приходить картинка з годинами, коли світла не буде, на сьогодні й на завтра;\n"
-    "• з 00:00 до 06:00 я не відповідаю й нічого не надсилаю, відповім зранку.\n\n"
-    "⏱ Відповідь на запит приходить за 2–3 хвилини, а графік я перевіряю кожні 10 хвилин, тож новий графік може прийти з затримкою до 10 хвилин.\n\n"
+    "• далі на кожну зміну графіка приходить повідомлення й картинка з годинами без світла.\n\n"
+    "Так виглядає повідомлення, коли графік змінився:\n"
+    "🔄 Сьогодні 17.12: світла нема\n\n"
+    "Стало: 11:00–14:00 (на 1 год менше без світла)\n\n"
+    "Було: 10:00–14:00\n\n"
+    "⏱ Відповідь на запит приходить за 2–3 хвилини, а графік я перевіряю кожні 10 хвилин. З 00:00 до 06:00 я мовчу й відповім зранку.\n\n"
     "Змінити або додати другу групу: /group, відписатися: /stop."
 )
-FULL_KEY, FULL_EVERY = "_full", 9 * 60  # повна перевірка графіка раз на ~10 хв
+FULL_KEY, FAILS_KEY, FAILS_ALERT, FULL_EVERY = "_full", "_fails", 5, 9 * 60  # повна перевірка графіка раз на ~10 хв
 PRESS_ONCE = "⚠️ Натисни свою групу ОДИН раз і зачекай до 3 хвилин. Я відповім сам, повторно натискати не треба."
 DESCRIPTION = (
     "Графік відключень світла лише для Львова (Львівобленерго).\n\n"
-    "Натисни «Розпочати» і зачекай: я відповідаю за 2–3 хвилини."
+    "Натисни «Розпочати» і зачекай: я відповідаю за 2–3 хвилини. З 00:00 до 06:00 я мовчу й відповім зранку."
 )
 COMMANDS = [("start", "Почати й обрати групу"), ("help", "Як це працює"), ("group", "Змінити або додати групу"), ("stop", "Відписатися від сповіщень")]
 
 
 def fetch():
     req = urllib.request.Request(API, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/ld+json"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return json.load(r)
+    for attempt in (1, 2):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return json.load(r)
+        except (OSError, ValueError):
+            if attempt == 2:
+                raise
+            time.sleep(5)
 
 
 def texts(node):
@@ -229,7 +238,8 @@ def part_of_day(start):
 
 
 def known(status):
-    return status is not None and (bool(intervals(status)) or "немає" not in status)
+    """Зрозумілий статус: години вимкнень або прямо сказано, що світло є. Усе інше (наприклад, «уточнюється») не вважаємо за «світло є»."""
+    return status is not None and (bool(intervals(status)) or bool(re.search(r"електроенергія\s+є|світло\s+є", status.lower())))
 
 
 def describe(times, old_times):
@@ -237,10 +247,8 @@ def describe(times, old_times):
     if old_times is None:
         summary = f"світла нема {plain(times)}" if times else "світло є весь день ✅"
         return "💡", summary, [], [False] * len(times), None, 0
-    if times == old_times:
-        return "🔄", "графік оновлено, години ті самі", [], [False] * len(times), None, 0
     delta = off_minutes(times) - off_minutes(old_times)
-    suffix = f" ({'−' if delta < 0 else '+'}{duration(abs(delta))})" if delta else ""
+    suffix = f" (на {duration(abs(delta))} {'менше' if delta < 0 else 'більше'} без світла)" if delta else ""
     many = max(len(times), len(old_times)) >= 3
     was = f"Було:{listed(old_times, many) if old_times else ' вимкнень не було'}"
     marks = [False if (start, end) in old_times
@@ -248,7 +256,7 @@ def describe(times, old_times):
              for start, end in times]
     cancelled = [o for o in old_times if not any(overlaps(o, t) for t in times)]
     if not times:
-        return "✅", "вимкнень більше немає, світло буде весь день!" + suffix, ["", was], [], None, delta
+        return "✅", "вимкнень більше немає, світло буде весь день!", ["", was], [], None, delta
     if cancelled and not any(marks):
         if len(cancelled) == 1:
             adjective = part_of_day(cancelled[0][0])
@@ -256,7 +264,7 @@ def describe(times, old_times):
         else:
             what = banner = f"скасовано вимкнень: {len(cancelled)}"
             banner = banner.capitalize()
-        return "✅", f"{what}, світло буде!" + suffix, [f"Лишилось: {plain(times)}", "", was], marks, banner, delta
+        return "✅", f"{what}, світло буде!" + suffix, ["", f"Лишилось: {plain(times)}", "", was], marks, banner, delta
     return "🔄", f"світла нема\n\n{BOLD}Стало:{UNBOLD}{listed(times, many)}{suffix}", ["", was], marks, None, delta
 
 
@@ -287,6 +295,8 @@ def build(found, old, wanted, today, tag=False):
             times = intervals(status)
             before = old.get(key, {}).get(group)
             old_times = intervals(before) if key in old and known(before) else None
+            if old_times is not None and times == old_times:
+                continue  # змінився лише службовий текст на сайті: людині нічого не надсилаємо
             icon, summary, extras, marks, banner, delta = describe(times, old_times)
             entries.append((label, bool(wanted.get(group)), icon, summary, extras, delta))
             rows.append((label, times, marks, banner))
@@ -301,12 +311,13 @@ def build(found, old, wanted, today, tag=False):
                 lines += [f"{label}: {summary}", *extras]
         lines += notes
         badge = None
-        if len(entries) == 1 and key in old and entries[0][5]:
+        if len(entries) == 1 and key in old and entries[0][5] and rows[0][1]:  # без плашки, коли вимкнень уже нема
             delta = entries[0][5]
             colours = ("#86efac", "#14532d", "#22c55e") if delta < 0 else ("#fecaca", "#7f1d1d", "#fb7185")
             badge = (f"{'−' if delta < 0 else '+'}{duration(abs(delta))} без світла", *colours)
         title = f"{when}, {date}" if when else date
-        messages.append(("\n".join(lines + ["", "❓ Чому немає світла:", SITE]), (title, rows, stamp, badge)))
+        reason = "❓ Чому немає світла:" if any(times for _, times, _, _ in rows) else "🔗 Графік на сайті:"
+        messages.append(("\n".join(lines + ["", reason, SITE]), (title, rows, stamp, badge)))
     return messages, state
 
 
@@ -321,17 +332,35 @@ def gtext(info, plus=False):
     return ("групи " + (" + " if plus else ", ").join(groups)) if len(groups) > 1 else f"група {groups[0]}"
 
 
+def build_parts(found, previous, wanted, today):
+    """Окремі одиниці розсилки (група × день): кожна має свої повідомлення й свій новий стан.
+    Особистий отримувач із кількома групами: окреме повідомлення й картинка на кожну групу."""
+    per_group = len(wanted) >= 2 and not any(wanted.values())
+    units = []
+    for part in ([{g: ""} for g in wanted] if per_group else [wanted]):
+        for day in sorted(found):
+            units.append(build({day: found[day]}, only(previous, part), part, today, tag=per_group))
+    return units
+
+
 def build_for(found, previous, wanted, today):
-    """Особистий отримувач із кількома групами: окреме повідомлення й картинка на кожну групу."""
-    if len(wanted) < 2 or any(wanted.values()):
-        return build(found, only(previous, wanted), wanted, today)
     messages, state = [], {}
-    for group in wanted:
-        part, new = build(found, only(previous, {group}), {group: ""}, today, tag=True)
+    for part, new in build_parts(found, previous, wanted, today):
         messages += part
         for day, groups in new.items():
             state.setdefault(day, {}).update(groups)
     return messages, state
+
+
+def carry(previous, wanted, today):
+    """Старий стан майбутніх днів лише для груп отримувача: день, що зник із сайту на мить, не забуваємо."""
+    keep = {}
+    for day, groups in previous.items():
+        if day >= today.isoformat():
+            chosen = {g: v for g, v in groups.items() if not wanted or g in wanted}
+            if chosen:
+                keep[day] = chosen
+    return keep
 
 
 def recipients(env, subs=None):
@@ -461,7 +490,7 @@ def pick_keyboard(chosen):
 
 
 def pick_text(chosen, note=""):
-    return (f"Твої групи: {', '.join(chosen)}\nМожна обрати максимум 2 групи.\n\n• Щоб додати групу, натисни її.\n• Щоб прибрати, натисни групу з ✅.\n• Потім натисни «Готово»."
+    return (f"Твої групи: {', '.join(chosen)}\nМожна обрати максимум 2 групи.\n\n• Щоб додати групу, натисни її.\n• Щоб прибрати, натисни групу з ✅.\n• Потім натисни «Готово».\n\n⏱ Галочки змінюються не одразу, а за 1–2 хвилини після натискання."
             + (f"\n\n{note}" if note else ""))
 
 
@@ -476,7 +505,7 @@ def render_list(subs):
     if not items:
         return "Підписників поки немає.", None
     lines = [f"{i}. {info['n']}, {gtext(info, True)}" for i, (_, info) in enumerate(items, 1)]
-    buttons = [{"text": f"✖ {i}", "callback_data": f"rm:{chat}"} for i, (chat, _) in enumerate(items, 1)]
+    buttons = [{"text": f"✖ {i}", "callback_data": f"rq:{chat}"} for i, (chat, _) in enumerate(items, 1)]
     rows = [buttons[i:i + 6] for i in range(0, len(buttons), 6)]
     return f"👥 Підписники ({len(items)})\n\n" + "\n".join(lines), {"inline_keyboard": rows}
 
@@ -540,7 +569,7 @@ def on_button(cb, admin, data, now):
             quietly("sendMessage", chat_id=who, text="Зараз прийняти запит не можу, спробуй пізніше.")
         else:
             pending[who] = {"g": value, "n": name, "t": now}
-            quietly("sendMessage", chat_id=who, text="Запит надіслано адміну. Коли він підтвердить, я напишу сюди (це може тривати до 3 хвилин).")
+            quietly("sendMessage", chat_id=who, text="Запит надіслано адміну. Коли він підтвердить, я напишу сюди (це може тривати до 3 хвилин, а з 00:00 до 06:00 я відповім зранку).")
             quietly("sendMessage", chat_id=admin, text=f"Новий запит: {name}, група {value}. Додати?",
                     reply_markup={"inline_keyboard": [[{"text": "✅ Так", "callback_data": f"ok:{who}"},
                                                        {"text": "❌ Ні", "callback_data": f"no:{who}"}]]})
@@ -570,7 +599,7 @@ def on_button(cb, admin, data, now):
         else:
             edit("❌ Скасовано." if draft else "Вже оброблено.")
         return
-    if kind not in ("ok", "no", "rm") or who != admin or not value.isdigit():
+    if kind not in ("ok", "no", "rm", "rq", "rb") or who != admin or not value.isdigit():
         return  # керувати може лише адмін
     if kind == "ok":
         found = pending.pop(value, None)
@@ -586,6 +615,18 @@ def on_button(cb, admin, data, now):
             denied[value] = now
             quietly("sendMessage", chat_id=value, text="Адмін не підтвердив запит. Спробувати знову можна через 7 днів.")
         edit(f"❌ Відхилено: {found['n']}" if found else "Запит уже оброблено.")
+    elif kind == "rq":
+        found = subs.get(value)
+        if found:
+            edit(f"Видалити {found['n']} ({gtext(found)})?\n\nЛюдина отримає повідомлення, що її відписано.",
+                 {"inline_keyboard": [[{"text": "🗑 Так, видалити", "callback_data": f"rm:{value}"},
+                                       {"text": "↩ Не видаляти", "callback_data": "rb:0"}]]})
+        else:
+            text, markup = render_list(subs)
+            edit("Вже видалено.\n\n" + text, markup)
+    elif kind == "rb":
+        text, markup = render_list(subs)
+        edit(text, markup)
     else:
         found = subs.pop(value, None)
         if found:
@@ -618,8 +659,14 @@ def on_message(msg, admin, data, now, seen):
     words = (msg.get("text") or "").split()
     command = words[0].split("@")[0].lower() if words else ""
     said = (msg.get("text") or "").lower()
-    if any(w in said for w in ("відпис", "стоп", "не хочу")):
-        command = "/stop"
+    short = re.sub(r"[^\w\s]", " ", said).split()
+    unsub = any(w.startswith("відпи") for w in short) and not {"як", "не"} & set(short) and len(short) <= 6
+    stopword = short in (["стоп"], ["stop"], ["стоп", "бот"], ["стоп", "розсилка"]) and "-" not in said
+    leave = re.search(r"не хочу (більше )?(отримувати|повідомлення|бот)", " ".join(short))
+    if command != "/stop" and short and "як" not in short and (stopword or unsub or short == ["не", "хочу"] or leave):
+        command = "/stop"  # лише чітка відписка, а не будь-яка фраза зі словом «стоп» чи «не хочу»
+    elif "відпис" in said and "як" in short:
+        command = "/help"
     elif who == admin and said.startswith("список"):
         command = "/list"
     elif who == admin and said.startswith(("адмін", "панель")):
@@ -671,7 +718,7 @@ def manage(env, now=None):
     data["sel"] = {k: v for k, v in data.get("sel", {}).items() if k in data["subs"]}
     for table in ("pending", "denied"):
         data[table] = {k: v for k, v in data[table].items() if now - (v if table == "denied" else v.get("t", 0)) < WEEK}
-    if data.get("menu") != 9:
+    if data.get("menu") != 10:
         commands = [{"command": c, "description": d} for c, d in COMMANDS]
         for extra in ({}, {"language_code": "uk"}):
             quietly("setMyCommands", commands=commands, **extra)
@@ -679,7 +726,7 @@ def manage(env, now=None):
             quietly("setMyShortDescription", short_description="Графік відключень світла у Львові", **extra)
         quietly("setMyCommands", commands=commands + [{"command": "admin", "description": "Панель адміна"}, {"command": "list", "description": "Список підписників"}],
                 scope={"type": "chat", "chat_id": int(admin)})
-        data["menu"] = 9
+        data["menu"] = 10
     updates = call("getUpdates", allowed_updates=["message", "callback_query"], timeout=0).get("result", [])
     seen = set()
     for update in updates:
@@ -736,24 +783,46 @@ def main():
         if not targets:
             print("Швидкий запуск: нових людей немає.")
             return
-    found = schedules(fetch(), today)
-    state, pictures = ({k: v for k, v in old.items()} if not full else {}), {}
+    admin = os.environ.get("ADMIN", "").strip()
+    try:
+        found = schedules(fetch(), today)
+    except (OSError, ValueError, SystemExit) as error:
+        # Сайт не відповів (або змінив формат): запуск не червоний, але рахуємо збої й після кількох підряд пишемо адміну.
+        fails = int(old.get(FAILS_KEY, 0)) + 1
+        print(f"Сайт недоступний (збій {fails}): {type(error).__name__}")
+        if fails == FAILS_ALERT and admin.isdigit():
+            quietly("sendMessage", chat_id=admin, text="⚠️ Сайт Львівобленерго вже кілька перевірок поспіль не відповідає (або змінив формат). Графіки не оновлюю, поки він не запрацює.")
+        with open(STATE, "w", encoding="utf-8") as f:
+            json.dump({**old, FAILS_KEY: fails}, f, ensure_ascii=False, indent=2)
+        return
+    if int(old.get(FAILS_KEY, 0)) >= FAILS_ALERT and admin.isdigit():
+        quietly("sendMessage", chat_id=admin, text="✅ Сайт Львівобленерго знову відповідає.")
+    state, pictures, blocked = ({k: v for k, v in old.items() if k != FAILS_KEY} if not full else {}), {}, []
     for number, (chat_id, wanted) in enumerate(targets.items(), 1):
         key = key_for(chat_id)
         previous = old.get(key, {})
-        messages, new = build_for(found, previous, wanted, today)
+        new, sent = carry(previous, wanted, today), 0
         try:
-            for caption, card in messages:
-                shot = json.dumps(card, ensure_ascii=False)
-                if shot not in pictures:  # однакову картинку для групи малюємо один раз
-                    pictures[shot] = draw(*card)
-                send(chat_id, caption, pictures[shot])
+            for messages, part in build_parts(found, previous, wanted, today):
+                for caption, card in messages:
+                    shot = json.dumps(card, ensure_ascii=False)
+                    if shot not in pictures:  # однакову картинку для групи малюємо один раз
+                        pictures[shot] = draw(*card)
+                    send(chat_id, caption, pictures[shot])
+                    sent += 1
+                # Стан запам'ятовуємо по одиницях: що вже надіслано, вдруге не шлемо, навіть якщо далі збій.
+                for day, groups in part.items():
+                    new.setdefault(day, {}).update(groups)
+        except urllib.error.HTTPError as error:
+            if error.code == 403:  # людина заблокувала бота
+                blocked.append(chat_id)
+                print(f"Отримувач {number} з {len(targets)}: бота заблоковано")
+                continue
+            print(f"Отримувач {number} з {len(targets)}: Telegram {error.code}, спробуємо ще раз пізніше")
         except OSError as error:
-            # Не запам'ятовуємо: цьому отримувачу спробуємо ще раз наступного разу.
             print(f"Отримувач {number} з {len(targets)}: не вдалося надіслати: {error}")
-            new = previous
         else:
-            print(f"Отримувач {number} з {len(targets)}: надіслано {len(messages)}")
+            print(f"Отримувач {number} з {len(targets)}: надіслано {sent}")
         state[key] = new
     if full:
         state[FULL_KEY] = now.isoformat()
@@ -761,6 +830,24 @@ def main():
         state[FULL_KEY] = old.get(FULL_KEY, "")
     with open(STATE, "w", encoding="utf-8") as f:
         json.dump(state, f, ensure_ascii=False, indent=2)
+    if blocked:
+        drop_blocked(blocked, admin)
+
+
+def drop_blocked(blocked, admin):
+    """Хто заблокував бота, того прибираємо зі списку й повідомляємо адміна."""
+    data = load_subs()
+    if data is None:
+        return
+    changed = False
+    for chat in blocked:
+        info = data["subs"].pop(str(chat), None)
+        if info:
+            changed = True
+            if admin.isdigit() and str(chat) != admin:
+                quietly("sendMessage", chat_id=admin, text=f"ℹ️ {info['n']} ({gtext(info)}) заблокував(ла) бота, тому видалено зі списку.")
+    if changed:
+        save_subs(data)
 
 
 if __name__ == "__main__":
