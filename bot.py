@@ -201,6 +201,14 @@ def draw(title, rows, stamp="", badge=None):
     return out.getvalue()
 
 
+BOLD, UNBOLD = "\x01", "\x02"  # позначки жирного в підписах; у Телеграм підуть як <b>…</b>
+
+
+def listed(times, many):
+    """Проміжки в один рядок, а якщо їх багато, то кожен окремо."""
+    return ("\n" + "\n".join(f"{a}–{b}" for a, b in times)) if many else " " + plain(times)
+
+
 def plain(times):
     return ", ".join(f"{start}–{end}" for start, end in times)
 
@@ -233,13 +241,14 @@ def describe(times, old_times):
         return "🔄", "графік оновлено, години ті самі", [], [False] * len(times), None, 0
     delta = off_minutes(times) - off_minutes(old_times)
     suffix = f" ({'−' if delta < 0 else '+'}{duration(abs(delta))})" if delta else ""
-    was = f"Було: {plain(old_times) or 'вимкнень не було'}"
+    many = max(len(times), len(old_times)) >= 3
+    was = f"Було:{listed(old_times, many) if old_times else ' вимкнень не було'}"
     marks = [False if (start, end) in old_times
              else "ЗМІНЕНО" if any(overlaps((start, end), o) for o in old_times) else True
              for start, end in times]
     cancelled = [o for o in old_times if not any(overlaps(o, t) for t in times)]
     if not times:
-        return "✅", "вимкнень більше немає, світло буде весь день!" + suffix, [was], [], None, delta
+        return "✅", "вимкнень більше немає, світло буде весь день!" + suffix, ["", was], [], None, delta
     if cancelled and not any(marks):
         if len(cancelled) == 1:
             adjective = part_of_day(cancelled[0][0])
@@ -247,8 +256,8 @@ def describe(times, old_times):
         else:
             what = banner = f"скасовано вимкнень: {len(cancelled)}"
             banner = banner.capitalize()
-        return "✅", f"{what}, світло буде!" + suffix, [f"Лишилось: {plain(times)}", was], marks, banner, delta
-    return "🔄", f"світла нема {plain(times)}" + suffix, [was], marks, None, delta
+        return "✅", f"{what}, світло буде!" + suffix, [f"Лишилось: {plain(times)}", "", was], marks, banner, delta
+    return "🔄", f"світла нема\n\n{BOLD}Стало:{UNBOLD}{listed(times, many)}{suffix}", ["", was], marks, None, delta
 
 
 def build(found, old, wanted, today, tag=False):
@@ -357,11 +366,13 @@ def only(state, wanted):
 def request_for(chat_id, text, picture):
     base = f"https://api.telegram.org/bot{os.environ['BOT_TOKEN']}/"
     if not picture:
+        text = text.replace(BOLD, "").replace(UNBOLD, "")
         return urllib.request.Request(base + "sendMessage", urllib.parse.urlencode({"chat_id": chat_id, "text": text}).encode())
     edge = "svitlo-boundary-7f3a9c"
     body = b"".join(
         f'--{edge}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode()
-        for name, value in (("chat_id", chat_id), ("caption", text))
+        for name, value in (("chat_id", chat_id), ("parse_mode", "HTML"),
+                            ("caption", html.escape(text, quote=False).replace(BOLD, "<b>").replace(UNBOLD, "</b>")))
     )
     body += (f'--{edge}\r\nContent-Disposition: form-data; name="photo"; filename="svitlo.png"\r\n'
              "Content-Type: image/png\r\n\r\n").encode() + picture + f"\r\n--{edge}--\r\n".encode()
