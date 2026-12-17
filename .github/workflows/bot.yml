@@ -26,7 +26,12 @@ jobs:
           done
           git diff --cached --quiet && exit 0
           git -c user.name=bot -c user.email=bot@users.noreply.github.com commit -m state
-          git push
+          for try in 1 2 3 4; do
+            git push && exit 0
+            git -c user.name=bot -c user.email=bot@users.noreply.github.com pull --rebase -X theirs || git rebase --abort
+            sleep $((try * 2))
+          done
+          exit 1
 
       # лишаємо 20 останніх запусків, старіші видаляємо
       - run: |
