@@ -26,7 +26,7 @@ INFO = (
     "• адмін підтверджує запит, і я напишу тобі;\n"
     "• далі на кожну зміну графіка приходить повідомлення й картинка з годинами без світла.\n\n"
     "Так виглядає повідомлення, коли графік змінився:\n"
-    "🔄 Сьогодні 17.12: світла нема\n\n"
+    "🔄 Сьогодні 17.12: графік змінився\n\n"
     "Стало: 11:00–14:00 (на 1 год менше без світла)\n\n"
     "Було: 10:00–14:00\n\n"
     "⏱ Відповідь на запит приходить за 2–3 хвилини, а графік я перевіряю кожні 10 хвилин. З 00:00 до 06:00 я мовчу й відповім зранку.\n\n"
@@ -104,7 +104,14 @@ def wanted_groups(setting):
 
 
 def intervals(status):
-    return re.findall(r"з\s+(\d{1,2}:\d{2})\s+до\s+(\d{1,2}:\d{2})", status)
+    found = re.findall(r"з\s+(\d{1,2}:\d{2})\s+до\s+(\d{1,2}:\d{2})", status)
+    return [(a, "24:00" if b in ("00:00", "0:00") else b) for a, b in found]  # «до 00:00» = до кінця доби
+
+
+def ahead(times, now):
+    """Що ще попереду: проміжки (у хвилинах), обрізані поточним часом; now=None, якщо день ще не настав."""
+    now = now or 0
+    return [(max(minutes(a), now), minutes(b)) for a, b in times if minutes(b) > now]
 
 
 def minutes(clock):
@@ -115,6 +122,9 @@ def minutes(clock):
 def duration(total):
     hours, mins = divmod(total, 60)
     return " ".join(p for p in (f"{hours} год" if hours else "", f"{mins} хв" if mins else "") if p)
+
+
+PAST = "past"  # позначка вимкнення, що вже минуло
 
 
 def draw(title, rows, stamp="", badge=None):
@@ -135,7 +145,8 @@ def draw(title, rows, stamp="", badge=None):
     back, card, white, grey = "#0f172a", "#1e293b", "#f8fafc", "#94a3b8"
     light, dark, red = "#22c55e", "#475569", "#fb7185"
     heights = [270 + 108 * (max(len(times), 1) + bool(extra)) for _, times, _, extra in rows]
-    width, height = 1080, 230 + sum(h + 30 for h in heights) + 70
+    head_height = 270 if badge else 230  # з плашкою шапка вища, щоб плашка не торкалась картки
+    width, height = 1080, head_height + sum(h + 30 for h in heights) + 70
     image = Image.new("RGB", (width * 2, height * 2), back)
     d = ImageDraw.Draw(image)
 
@@ -158,25 +169,32 @@ def draw(title, rows, stamp="", badge=None):
     if badge:
         words, fore, fill, edge = badge
         wide = d.textlength(words, font=font(26)) / 2
-        d.rounded_rectangle((186 * 2, 181 * 2, (186 + wide + 40) * 2, 225 * 2), 44, fill=fill, outline=edge, width=4)
-        text(186 + 20 + wide / 2, 203, words, font(26), fore, "mm")
+        d.rounded_rectangle((186 * 2, 196 * 2, (186 + wide + 40) * 2, 240 * 2), 44, fill=fill, outline=edge, width=4)
+        text(186 + 20 + wide / 2, 218, words, font(26), fore, "mm")
 
-    top = 230
+    top = head_height
     for (label, times, marks, extra), h in zip(rows, heights):
         box(50, top, 1030, top + h, 36, card)
         text(95, top + 62, label, head, white)
 
         y = top + 120
         for (start, end), mark in zip(times, marks):
+            if mark == PAST:
+                box(95, y, 985, y + 90, 24, "#243145")
+                box(95, y, 111, y + 90, 8, "#64748b")
+                text(145, y + 45, f"{start} – {end}", times_font, "#64748b")
+                text(950, y + 45, "уже минуло", mid, "#64748b", "rm")
+                y += 108
+                continue
             box(95, y, 985, y + 90, 24, "#334155")
             box(95, y, 111, y + 90, 8, red)
             text(145, y + 45, f"{start} – {end}", times_font, white)
             if mark:
                 name = "НОВЕ" if mark is True else mark
                 wide = d.textlength(name, font=font(22)) / 2 + 36
-                d.rounded_rectangle((620 * 2, (y + 25) * 2, (620 + wide) * 2, (y + 65) * 2), 40,
-                                    fill="#14532d", outline=light, width=4)
-                text(620 + wide / 2, y + 45, name, font(22), "#86efac", "mm")
+                d.rounded_rectangle((578 * 2, (y + 25) * 2, (578 + wide) * 2, (y + 65) * 2), 40,
+                                    fill="#7c2d12", outline="#fb923c", width=4)
+                text(578 + wide / 2, y + 45, name, font(22), "#fed7aa", "mm")
             text(950, y + 45, duration(minutes(end) - minutes(start)), mid, grey, "rm")
             y += 108
         if not times:
@@ -242,9 +260,13 @@ def known(status):
     return status is not None and (bool(intervals(status)) or bool(re.search(r"електроенергія\s+є|світло\s+є", status.lower())))
 
 
-def describe(times, old_times):
-    """(емодзі, підсумок, додаткові рядки, мітки годин, смуга про скасування, різниця в хвилинах)."""
+def describe(times, old_times, now=None):
+    """(емодзі, підсумок, додаткові рядки, мітки годин, смуга про скасування, різниця в хвилинах).
+    now: хвилини від початку доби, якщо це сьогоднішній графік (щоб не говорити про минулі години як про майбутні)."""
+    over = bool(times) and not ahead(times, now)  # усі вимкнення цього дня вже позаду
     if old_times is None:
+        if over:
+            return "💡", "вимкнень більше не буде ✅", ["", f"Уже минули: {plain(times)}"], [False] * len(times), None, 0
         summary = f"світла нема {plain(times)}" if times else "світло є весь день ✅"
         return "💡", summary, [], [False] * len(times), None, 0
     delta = off_minutes(times) - off_minutes(old_times)
@@ -254,21 +276,31 @@ def describe(times, old_times):
     marks = [False if (start, end) in old_times
              else "ЗМІНЕНО" if any(overlaps((start, end), o) for o in old_times) else True
              for start, end in times]
-    cancelled = [o for o in old_times if not any(overlaps(o, t) for t in times)]
     if not times:
-        return "✅", "вимкнень більше немає, світло буде весь день!", ["", was], [], None, delta
-    if cancelled and not any(marks):
+        started = now is not None and any(minutes(start) < now for start, _ in old_times)
+        rest = "до кінця дня світло буде!" if started else "світло буде весь день!"
+        return "✅", f"вимкнень більше немає, {rest}", ["", was], [], None, delta
+    cancelled = [o for o in old_times if ahead([o], now) and not any(overlaps(o, t) for t in times)]
+    changed = any(mark and ahead([t], now) for t, mark in zip(times, marks))
+    if cancelled and not changed:
         if len(cancelled) == 1:
             adjective = part_of_day(cancelled[0][0])
             what, banner = f"{adjective.lower()} вимкнення скасовано", f"{adjective} вимкнення скасовано"
         else:
             what = banner = f"скасовано вимкнень: {len(cancelled)}"
             banner = banner.capitalize()
-        return "✅", f"{what}, світло буде!" + suffix, ["", f"Лишилось: {plain(times)}", "", was], marks, banner, delta
-    return "🔄", f"світла нема\n\n{BOLD}Стало:{UNBOLD}{listed(times, many)}{suffix}", ["", was], marks, None, delta
+        if over:
+            return "✅", f"{what}, більше вимкнень не буде!", ["", was], marks, banner, delta
+        left = [t for t in times if ahead([t], now)]
+        return "✅", f"{what}, світло буде!" + suffix, ["", f"Лишилось: {plain(left)}", "", was], marks, banner, delta
+    now_is = f"{BOLD}Стало:{UNBOLD}{listed(times, many)}{suffix}"
+    if over:
+        return "✅", f"вимкнень більше не буде!\n\n{now_is}", ["", was], marks, None, delta
+    return "🔄", f"графік змінився\n\n{now_is}", ["", was], marks, None, delta
 
 
-def build(found, old, wanted, today, tag=False):
+def build(found, old, wanted, today, tag=False, now=None):
+    """now: хвилини від початку доби; потрібні лише для сьогоднішнього графіка."""
     messages, state = [], {}
     for day, (updated, groups) in sorted(found.items()):
         chosen = {g: groups[g] for g in (wanted or sorted(groups)) if g in groups}
@@ -278,6 +310,7 @@ def build(found, old, wanted, today, tag=False):
         state[key] = chosen
         if old.get(key) == chosen:
             continue
+        clock = now if day == today else None
         date = f"{day:%d.%m}"
         when = "Сьогодні" if day == today else "Завтра" if (day - today).days == 1 else ""
         label_day = f"{when} {date}" if when else date
@@ -295,11 +328,13 @@ def build(found, old, wanted, today, tag=False):
             times = intervals(status)
             before = old.get(key, {}).get(group)
             old_times = intervals(before) if key in old and known(before) else None
-            if old_times is not None and times == old_times:
-                continue  # змінився лише службовий текст на сайті: людині нічого не надсилаємо
-            icon, summary, extras, marks, banner, delta = describe(times, old_times)
+            if old_times is not None and (times == old_times or ahead(times, clock) == ahead(old_times, clock)):
+                continue  # змінився лише службовий текст на сайті або години, що вже минули: людині нічого не надсилаємо
+            icon, summary, extras, marks, banner, delta = describe(times, old_times, clock)
             entries.append((label, bool(wanted.get(group)), icon, summary, extras, delta))
-            rows.append((label, times, marks, banner))
+            # на картинці вимкнення, що вже минули, бліді
+            shown = [PAST if clock is not None and minutes(end) <= clock else mark for (_, end), mark in zip(times, marks)]
+            rows.append((label, times, shown, banner))
         if not entries and not notes:
             continue
         if len(entries) == 1 and not entries[0][1]:
@@ -311,12 +346,12 @@ def build(found, old, wanted, today, tag=False):
                 lines += [f"{label}: {summary}", *extras]
         lines += notes
         badge = None
-        if len(entries) == 1 and key in old and entries[0][5] and rows[0][1]:  # без плашки, коли вимкнень уже нема
+        if len(entries) == 1 and key in old and entries[0][5] and ahead(rows[0][1], clock):  # без плашки, коли вимкнень уже не буде
             delta = entries[0][5]
             colours = ("#86efac", "#14532d", "#22c55e") if delta < 0 else ("#fecaca", "#7f1d1d", "#fb7185")
-            badge = (f"{'−' if delta < 0 else '+'}{duration(abs(delta))} без світла", *colours)
+            badge = (f"на {duration(abs(delta))} {'менше' if delta < 0 else 'більше'} без світла", *colours)
         title = f"{when}, {date}" if when else date
-        reason = "❓ Чому немає світла:" if any(times for _, times, _, _ in rows) else "🔗 Графік на сайті:"
+        reason = "❓ Чому немає світла:" if any(ahead(times, clock) for _, times, _, _ in rows) else "🔗 Графік на сайті:"
         messages.append(("\n".join(lines + ["", reason, SITE]), (title, rows, stamp, badge)))
     return messages, state
 
@@ -332,20 +367,20 @@ def gtext(info, plus=False):
     return ("групи " + (" + " if plus else ", ").join(groups)) if len(groups) > 1 else f"група {groups[0]}"
 
 
-def build_parts(found, previous, wanted, today):
+def build_parts(found, previous, wanted, today, now=None):
     """Окремі одиниці розсилки (група × день): кожна має свої повідомлення й свій новий стан.
     Особистий отримувач із кількома групами: окреме повідомлення й картинка на кожну групу."""
     per_group = len(wanted) >= 2 and not any(wanted.values())
     units = []
     for part in ([{g: ""} for g in wanted] if per_group else [wanted]):
         for day in sorted(found):
-            units.append(build({day: found[day]}, only(previous, part), part, today, tag=per_group))
+            units.append(build({day: found[day]}, only(previous, part), part, today, tag=per_group, now=now))
     return units
 
 
-def build_for(found, previous, wanted, today):
+def build_for(found, previous, wanted, today, now=None):
     messages, state = [], {}
-    for part, new in build_parts(found, previous, wanted, today):
+    for part, new in build_parts(found, previous, wanted, today, now):
         messages += part
         for day, groups in new.items():
             state.setdefault(day, {}).update(groups)
@@ -518,6 +553,11 @@ def panel(data):
             {"inline_keyboard": keys})
 
 
+def resend(data, who, groups):
+    """Цій людині щойно пообіцяли графік: надіслати його, навіть якщо ці групи вона вже отримувала раніше."""
+    data.setdefault("fresh", {}).setdefault(who, []).extend(groups)
+
+
 def on_button(cb, admin, data, now):
     who = str(cb["from"]["id"])
     kind, _, value = (cb.get("data") or "").partition(":")
@@ -548,17 +588,33 @@ def on_button(cb, admin, data, now):
             edit(pick_text(cur, note), pick_keyboard(cur))
         elif kind == "d" and cur:
             sel.pop(who, None)
+            had = glist(subs[who])
+            added = [g for g in cur if g not in had]
             subs[who]["g"] = cur[0] if len(cur) == 1 else cur
-            edit(f"✔ Збережено: {gtext(subs[who])}. Графік надішлю наступним повідомленням.")
+            if added:
+                resend(data, who, added)
+                after = f"Графік групи {added[0]} надішлю наступним повідомленням." if len(added) == 1 else "Графіки надішлю наступними повідомленнями."
+            else:
+                after = "Напишу, щойно графік зміниться."
+            edit(f"✔ {'Збережено' if set(cur) != set(had) else 'Без змін'}: {gtext(subs[who])}. {after}")
         return
 
     if kind == "g" and value in GROUPS and private:
         name = person_name(cb["from"])
-        if who in subs:
+        if who in subs and len(glist(subs[who])) > 1:
+            # стара кнопка з привітання: не затираємо дві групи однією, а показуємо вибір
+            current = glist(subs[who])
+            data.setdefault("sel", {}).pop(who, None)
+            quietly("sendMessage", chat_id=who, text=pick_text(current), reply_markup=pick_keyboard(current))
+        elif who in subs and glist(subs[who]) == [value]:
+            quietly("sendMessage", chat_id=who, text=f"У тебе вже обрана група {value}. Напишу, щойно графік зміниться.")
+        elif who in subs:
             subs[who] = {"g": value, "n": name}
+            resend(data, who, [value])
             quietly("sendMessage", chat_id=who, text=f"✅ Готово, тепер твоя група {value}. Поточний графік надішлю наступним повідомленням.")
         elif who == admin:
             subs[who] = {"g": value, "n": name}
+            resend(data, who, [value])
             quietly("sendMessage", chat_id=who, text=f"✅ Додано: група {value}. Поточний графік надішлю наступним повідомленням.")
         elif now - denied.get(who, 0) < WEEK:
             return
@@ -607,6 +663,7 @@ def on_button(cb, admin, data, now):
             edit("Запит уже оброблено або місця немає.")
             return
         subs[value] = {"g": found["g"], "n": found["n"]}
+        resend(data, value, [found["g"]])
         quietly("sendMessage", chat_id=value, text=f"✅ Тебе додано! Поточний графік надішлю наступним повідомленням, далі — на кожну зміну. Змінити групу чи відписатися можна в меню зліва від рядка вводу (або командами /group і /stop).\n\nЯкщо є ще одна адреса, додай другу групу: меню → «Змінити групу» (або /group).\n\n💡 Щоб чат не засмічувався, увімкни автовидалення: назва чату → ⋯ → «Автовидалення» (наприклад, 1 день чи 1 тиждень).")
         edit(f"✅ Додано: {found['n']}, група {found['g']}")
     elif kind == "no":
@@ -703,16 +760,17 @@ def on_message(msg, admin, data, now, seen):
 
 
 def manage(env, now=None):
-    """Обробляє нових підписників (/start, вибір групи, підтвердження адміном)."""
+    """Обробляє нових підписників (/start, вибір групи, підтвердження адміном).
+    Повертає {людина: [групи]}, кому щойно пообіцяли графік."""
     admin = env.get("ADMIN", "").strip()
     if not admin.isdigit():
-        return
+        return {}
     if vault() is None:
         print("Немає пакета cryptography: підписки вимкнено.")
-        return
+        return {}
     data = load_subs()
     if data is None:
-        return
+        return {}
     now = int(now if now is not None else time.time())
     before = json.dumps(data, sort_keys=True)
     data["sel"] = {k: v for k, v in data.get("sel", {}).items() if k in data["subs"]}
@@ -730,14 +788,19 @@ def manage(env, now=None):
     updates = call("getUpdates", allowed_updates=["message", "callback_query"], timeout=0).get("result", [])
     seen = set()
     for update in updates:
-        if "callback_query" in update:
-            on_button(update["callback_query"], admin, data, now)
-        elif "message" in update:
-            on_message(update["message"], admin, data, now, seen)
+        try:
+            if "callback_query" in update:
+                on_button(update["callback_query"], admin, data, now)
+            elif "message" in update:
+                on_message(update["message"], admin, data, now, seen)
+        except Exception as error:  # одне дивне повідомлення не повинне зупиняти решту
+            print(f"Пропускаю повідомлення: {type(error).__name__}")
+    fresh = data.pop("fresh", {})
     if json.dumps(data, sort_keys=True) != before:
         save_subs(data)
     if updates:
         call("getUpdates", offset=updates[-1]["update_id"] + 1, limit=1, timeout=0)  # підтверджуємо прочитане
+    return fresh
 
 
 def key_for(chat_id):
@@ -758,8 +821,9 @@ def main():
         print("Тиха година (00:00-06:00), нічого не надсилаю.")
         return
     today = now.date()
+    fresh = {}
     try:
-        manage(os.environ)
+        fresh = manage(os.environ) or {}
     except Exception as error:  # підписки не повинні ламати розсилку графіків
         print(f"Підписки: збій {type(error).__name__}")
     try:
@@ -767,6 +831,10 @@ def main():
             old = json.load(f)
     except FileNotFoundError:
         old = {}
+    for who, groups in fresh.items():  # забуваємо надіслане для щойно обраних груп, щоб графік прийшов, як обіцяно
+        key = key_for(who)
+        if key in old:
+            old[key] = {day: {g: v for g, v in kept.items() if g not in groups} for day, kept in old[key].items()}
     people = recipients(os.environ, (load_subs() or {}).get("subs"))
     if not people:
         raise SystemExit("Немає отримувачів: перевірте секрет CHATS.")
@@ -803,7 +871,7 @@ def main():
         previous = old.get(key, {})
         new, sent = carry(previous, wanted, today), 0
         try:
-            for messages, part in build_parts(found, previous, wanted, today):
+            for messages, part in build_parts(found, previous, wanted, today, now.hour * 60 + now.minute):
                 for caption, card in messages:
                     shot = json.dumps(card, ensure_ascii=False)
                     if shot not in pictures:  # однакову картинку для групи малюємо один раз
