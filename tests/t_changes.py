@@ -1,6 +1,6 @@
 import sys,os; import tempfile; sys.path.insert(0,os.path.join(os.path.dirname(os.path.abspath(__file__)),"..")); os.chdir(tempfile.mkdtemp())
 import bot
-NORM=lambda c:c.replace(bot.BOLD,'').replace(bot.UNBOLD,'').replace('нема\n\nСтало: ','нема ').replace('\n\nБуло','\nБуло')
+NORM=lambda c:c.replace(bot.BOLD,'').replace(bot.UNBOLD,'').replace('змінився\n\nСтало: ','змінився ').replace('\n\nБуло','\nБуло')
 from datetime import date,datetime
 T=date(2026,12,16); Tm=date(2026,12,15)
 def st(*t): return "Електроенергії немає "+", ".join(f"з {a} до {b}" for a,b in t)+"." if t else "Електроенергія є."
@@ -21,11 +21,11 @@ m=show("first",run(T,Tm,None,st(("11:00","13:00"))))
 assert m[0][0].startswith("💡 Завтра 16.12: світла нема 11:00–13:00")
 # 2 додалось
 m=show("added",run(T,T,st(("11:00","13:00")),st(("11:00","13:00"),("18:00","20:00"))))
-c,card,*_=m[0]; c=NORM(c); assert c.startswith("🔄 Сьогодні 16.12: світла нема 11:00–13:00, 18:00–20:00 (на 2 год більше без світла)") and "Було: 11:00–13:00" in c
-assert card[1][0][2]==[False,True] and card[3][0]=="+2 год без світла"
+c,card,*_=m[0]; c=NORM(c); assert c.startswith("🔄 Сьогодні 16.12: графік змінився 11:00–13:00, 18:00–20:00 (на 2 год більше без світла)") and "Було: 11:00–13:00" in c
+assert card[1][0][2]==[False,True] and card[3][0]=="на 2 год більше без світла"
 # 3 скорочено
 m=show("shortened",run(T,T,st(("11:00","13:00"),("18:00","20:00")),st(("11:00","13:00"),("19:00","20:00"))))
-c,card,*_=m[0]; c=NORM(c); assert "(на 1 год менше без світла)" in c and card[1][0][2]==[False,"ЗМІНЕНО"] and card[3][0]=="−1 год без світла"
+c,card,*_=m[0]; c=NORM(c); assert "(на 1 год менше без світла)" in c and card[1][0][2]==[False,"ЗМІНЕНО"] and card[3][0]=="на 1 год менше без світла"
 # 4 скасовано частково
 m=show("cancelled part",run(T,T,st(("11:00","13:00"),("18:00","20:00")),st(("11:00","13:00"))))
 c,card,*_=m[0]; c=NORM(c); assert "вечірнє вимкнення скасовано, світло буде! (на 2 год менше без світла)" in c and "Лишилось: 11:00–13:00" in c and card[1][0][3]=="Вечірнє вимкнення скасовано"
