@@ -11,16 +11,22 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - run: pip install pillow cryptography
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.ref_name }} # найсвіжіший стан, а не той, що був у мить запуску
+      - run: pip install pillow==13.0.0 cryptography==51.0.1
       - run: python3 bot.py
+        timeout-minutes: 8
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
           GROUPS: ${{ vars.GROUPS }}
           CHATS: ${{ secrets.CHATS }}
           ADMIN: ${{ secrets.ADMIN }}
-      - run: |
+          SUBS_KEY: ${{ secrets.SUBS_KEY }}
+      # зберігаємо навіть після збою, щоб не загубити підписки й відписки
+      - if: ${{ !cancelled() }}
+        run: |
           for f in state.json subs.dat; do
             if [ -f "$f" ]; then git add "$f"; fi
           done
