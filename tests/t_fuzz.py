@@ -62,7 +62,7 @@ for seed in range(base, base + seeds):
             check(f"[{seed}.{step}] ніч", s == [])
         stt = e.state()
         for k in stt:
-            check(f"[{seed}.{step}] ключ стану", k in ("_full", "_fails") or re.fullmatch(r"[0-9a-f]{16}", k), k)
+            check(f"[{seed}.{step}] ключ стану", k in ("_full", "_fails", "_owed") or re.fullmatch(r"[0-9a-f]{16}", k), k)
         # відновлення після збоїв: чистий запуск, і ще один чистий = тиша
         if flaky:
             e.send_hook = None; e.run(); s2 = e.run(); check(f"[{seed}.{step}] збіжність після збою", s2 == [], s2[:1])

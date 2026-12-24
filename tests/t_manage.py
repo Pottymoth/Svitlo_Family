@@ -50,16 +50,16 @@ s = run(btn(100, "rm:abc")); check("T6", len(subs()) == 2)
 
 # T7 тексти
 fresh(**{"200": "4.1"}); s = run(msg(200, "/group")); t = s[0][1]["text"]
-check("T7 підказка про затримку", "1–2 хвилини" in t, t); check("T7 інші підказки на місці", "максимум 2 групи" in t and "«Готово»" in t)
-s = run(btn(200, "t:3.2")); check("T7 після натискання теж видно підказку", "1–2 хвилини" in s[0][1]["text"] and "Твої групи: 4.1, 3.2" in s[0][1]["text"])
+check("T7 підказка про затримку", "2–3 хвилини" in t, t); check("T7 інші підказки на місці", "максимум 2 групи" in t and "«Готово»" in t)
+s = run(btn(200, "t:3.2")); check("T7 після натискання теж видно підказку", "2–3 хвилини" in s[0][1]["text"] and "ще НЕ збережено: 4.1, 3.2" in s[0][1]["text"])
 s = run(btn(200, "t:1.1")); check("T7 ліміт 2 груп", "Максимум 2 групи" in s[0][1]["text"] and set(bot.glist({"g": subs()["200"]["g"]})) == {"4.1"})
 s = run(btn(200, "d:ok")); check("T7 збереження", set(bot.glist(subs()["200"])) == {"4.1", "3.2"})
 check("T7 опис про ніч", "З 00:00 до 06:00" in bot.DESCRIPTION)
 check("T7 INFO про ніч і приклад", "З 00:00 до 06:00" in bot.INFO and "Стало:" in bot.INFO and "Було:" in bot.INFO)
 fresh(); run(btn(400, "g:1.1", "Нова")); 
 check("T7 запит: про ніч", True)
-# T8 меню оновлюється (версія 10) один раз
-bot.save_subs({"subs": {}, "pending": {}, "denied": {}, "menu": 9}); run(); check("T8 меню оновлено", bot.load_subs()["menu"] == 10 and any(m == "setMyDescription" for m, _ in e.calls))
+# T8 меню оновлюється (нова версія) один раз
+bot.save_subs({"subs": {}, "pending": {}, "denied": {}, "menu": 9}); run(); check("T8 меню оновлено", bot.load_subs()["menu"] == bot.MENU and any(m == "setMyDescription" for m, _ in e.calls))
 run(); check("T8 вдруге не чіпає", not any(m == "setMyDescription" for m, _ in e.calls))
 # T9 запит нового: текст про ніч
 fresh(); s = run(btn(401, "g:1.1", "Нова")); check("T9 текст запиту", any("з 00:00 до 06:00" in p.get("text", "") for _, p in s), [p.get("text") for _, p in s])

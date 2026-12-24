@@ -3,7 +3,8 @@ import bot
 # чужий просить, адмін відхиляє
 run(btn(700,"g:6.1","Oleh")); run(btn(100,"no:700"))
 d=bot.load_subs(); assert "700" in d["denied"]
-s=run(msg(700,"/start","Oleh")); assert not any(c=="700" for c,_ in texts(s)), "заблокований має мовчати"
+s=run(msg(700,"/start","Oleh")); assert [x for c,x in texts(s) if c=="700" and "можна після" in x], "одна відповідь із датою"
+s=run(msg(700,"/start","Oleh")); assert not any(c=="700" for c,_ in texts(s)), "далі мовчимо"
 s=run(msg(100,"/admin")); t=s[0][1]; assert "Відхилених: 1" in t["text"] and any("Розблокувати" in b["text"] for r in t["reply_markup"]["inline_keyboard"] for b in r)
 # чужий не може розблокувати
 s=run(btn(700,"ad:unb")); assert "700" in bot.load_subs()["denied"]

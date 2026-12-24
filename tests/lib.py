@@ -16,7 +16,7 @@ class Env:
     """Ізольоване середовище: тека, підроблені Telegram, сайт і час."""
     def __init__(self, hour=12, minute=0, day=17):
         self.dir = tempfile.mkdtemp(); os.chdir(self.dir)
-        for k in ("CHAT_ID", "GROUPS", "CHATS"): os.environ.pop(k, None)
+        for k in ("CHAT_ID", "GROUPS", "CHATS", "SUBS_KEY"): os.environ.pop(k, None)
         os.environ.update(BOT_TOKEN="123:SECRET", ADMIN="100")
         self.sent, self.calls, self.page, self.send_hook, self.fetch_hook = [], [], None, None, None
         self.clock = real(2026, 12, day, hour, minute, tzinfo=ZoneInfo("Europe/Kyiv"))
@@ -56,7 +56,6 @@ class Env:
         bot.main()
         return list(self.sent)
     def state(self):
-        try: return json.load(open("state.json"))
-        except FileNotFoundError: return {}
+        return bot.load_state()
     def tg(self, method): return [p for m, p in self.calls if m == method]
     def to(self, chat): return [t for c, t in self.sent if c == str(chat)]

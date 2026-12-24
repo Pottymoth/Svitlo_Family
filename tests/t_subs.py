@@ -44,7 +44,7 @@ s=run(btn(200,"g:3.2")); assert data()["subs"]["200"]["g"]=="3.2"
 s=run(msg(200,"/stop")); assert data()["subs"]=={}
 # 11 відмова -> ігнор на тиждень
 run(btn(400,"g:1.1","Петро")); run(btn(100,"no:400")); assert "400" in data()["denied"]
-s=run(btn(400,"g:1.1","Петро"),now=1_000_100); assert s==[] and "400" not in data()["pending"]
+s=run(btn(400,"g:1.1","Петро"),now=1_000_100); assert len(s)==1 and "можна після" in s[0][1]["text"] and "400" not in data()["pending"]
 s=run(msg(400,"/start"),now=1_000_100); assert s==[]
 s=run(btn(400,"g:1.1","Петро"),now=1_000_000+8*86400); assert "400" in data()["pending"]
 # 12 адмін підписується сам без підтвердження; /list і видалення

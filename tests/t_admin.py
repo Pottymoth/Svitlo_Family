@@ -26,15 +26,16 @@ s=run(btn(201,"ad:bc"),msg(201,"привіт всім")); assert bot.load_subs()
 # розсилка адміном
 s=run(btn(100,"ad:bc")); assert "Напиши текст" in s[0][1]["text"] and bot.load_subs()["await"]=="bc"
 s=run(msg(100,"Бот оновлено, дякую")); assert "Надіслати цей текст підписникам (1)" in s[0][1]["text"], s
-assert "reply_markup" in s[0][1] and bot.load_subs()["draft"]=="Бот оновлено, дякую"
+assert "reply_markup" in s[0][1] and bot.load_subs()["draft"]["t"]=="Бот оновлено, дякую"
+yes=lambda: f'bc:yes:{bot.load_subs()["drafts"]}'; no=lambda: yes().replace("yes","no")
 # без підтвердження нікому нічого
-s=run(btn(100,"bc:no")); assert not any(c=="201" for c,_ in texts(s)) and "draft" not in bot.load_subs()
+s=run(btn(100,no())); assert not any(c=="201" for c,_ in texts(s)) and "draft" not in bot.load_subs()
 # підтвердження
 run(btn(100,"ad:bc")); run(msg(100,"Текст для всіх"))
-s=run(btn(100,"bc:yes")); assert any(c=="201" and x=="Текст для всіх" for c,x in texts(s)), texts(s)
+s=run(btn(100,yes())); assert any(c=="201" and x=="Текст для всіх" for c,x in texts(s)), texts(s)
 assert any(m=="editMessageText" and "Надіслано: 1 з 1" in p["text"] for m,p in s)
 # повторне «так» нічого не шле
-s=run(btn(100,"bc:yes")); assert not any(c=="201" for c,_ in texts(s))
+s=run(btn(100,yes())); assert not any(c=="201" for c,_ in texts(s))
 # скасувати текстом
 run(btn(100,"ad:bc")); s=run(msg(100,"скасувати")); assert "Скасовано" in s[0][1]["text"] and "draft" not in bot.load_subs()
 # команда під час очікування не стає текстом розсилки
